@@ -26,7 +26,7 @@ const probe = spawnSync(ffprobe, ['-v', 'error', '-count_frames', '-show_entries
 if (probe.status !== 0) throw new Error(probe.stderr);
 const data = JSON.parse(probe.stdout), bytes = await readFile(path.join(directory, 'overview.gif'));
 const manifest = {
-  createdAt: new Date().toISOString(), status: 'awaiting-user-review', published: false, extensionVersion: '0.2.6',
+  createdAt: new Date().toISOString(), status: 'awaiting-user-review', published: false, extensionVersion: scene.extensionVersion ?? '0.2.6',
   capture: 'A single browser page and document, simulated VS Code opening followed by actual editor actions. Prior edits persist through writing, outline navigation, math/diagram templates and local source editing. 50fps eased pointer/scroll motion; the loop fades through matching background frames.',
   continuous: true, pageLoads: scene.pageLoads, documentResets: scene.documentResets, caret: scene.caret,
   file: 'overview.gif', video: 'overview.mp4', width: data.streams[0].width, height: data.streams[0].height,

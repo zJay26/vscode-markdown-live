@@ -1,15 +1,15 @@
 import { EditorState, Plugin, PluginKey, TextSelection, NodeSelection, type Transaction } from '@milkdown/kit/prose/state';
 import { EditorView, Decoration, DecorationSet } from '@milkdown/kit/prose/view';
-import { Slice, Fragment } from '@milkdown/kit/prose/model';
+import { Slice } from '@milkdown/kit/prose/model';
 import { keymap } from '@milkdown/kit/prose/keymap';
 import { baseKeymap, toggleMark, setBlockType, wrapIn, chainCommands, exitCode } from '@milkdown/kit/prose/commands';
 import { wrapInList, splitListItem, liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
 import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from '@milkdown/kit/prose/inputrules';
 import { gapCursor } from '@milkdown/kit/prose/gapcursor';
 import { dropCursor } from '@milkdown/kit/prose/dropcursor';
-import { tableEditing, goToNextCell, addRowAfter, addColumnAfter, deleteRow, deleteColumn, deleteTable, setCellAttr, isInTable } from 'prosemirror-tables';
+import { tableEditing, goToNextCell, addRowAfter, addColumnAfter, deleteRow, deleteColumn, deleteTable, isInTable } from 'prosemirror-tables';
 import type { EditorView as CMView } from '@codemirror/view';
-import { SourceDocument, parse, stringify } from '../core/markdown';
+import { SourceDocument } from '../core/markdown';
 import { schema, fromSource, toAst } from '../core/schema';
 import { searchText, replaceMatches, type SearchOptions, type SearchMatch } from '../core/search';
 import { documentInfo, textMetrics } from '../core/document-info';
@@ -28,14 +28,14 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 let view: EditorView;
 let source: SourceDocument;
 let confirmed = '', version = 0;
-let inFlight: { id: string; text: string; base: string } | undefined;
+let inFlight: { id: string; text: string } | undefined;
 let pendingRemote: Extract<HostMessage, { type: 'document' }> | undefined;
 let conflictDraft: string | undefined;
+let acceptAfterRecovery: string | undefined;
 let composing = false;
 let serial = 0;
-let local: { panel: HTMLElement; cm: CMView; index: number; pos: number; size: number; prefix: string; suffix: string; text: string; selection: number } | undefined;
-let requestSave = false;
-let nextHistory: boolean | undefined;
+let local: { panel: HTMLElement; cm: CMView; pos: number; size: number; prefix: string; suffix: string; text: string; selection: number } | undefined;
+const afterEdits: ('undo' | 'redo' | 'save')[] = [];
 let raf = 0, noticeTimer: ReturnType<typeof setTimeout>;
 let settings: Settings;
 const pendingImages = new Map<string, number>();
@@ -43,7 +43,8 @@ const imageElements = new Map<string, Set<HTMLImageElement>>();
 const imageURLs = new Map<string, string>();
 let imageTimer: ReturnType<typeof setTimeout>;
 let currentMatch = -1;
-let headingSignature = '';
+let headingSignature = '', lastOutlineFilter = '';
+let outlineDoc: typeof view.state.doc | undefined;
 let fileDirty = false;
 let focusMode = false;
 let contentZoom = 100;
@@ -51,17 +52,20 @@ let wheelZoomDelta = 0, lastZoomWheel = 0;
 let activeHeading: HTMLElement | undefined;
 let scrollFrame = 0;
 let scrollSaveTimer: ReturnType<typeof setTimeout>;
-let textCache: { source: SourceDocument; doc: typeof view.state.doc; text: string } | undefined;
+let textCache: { source: SourceDocument; doc: typeof view.state.doc; text: string; ranges: { from: number; to: number }[] } | undefined;
 let searchCache: { text: string; query: string; key: string; result: SearchMatch[] } | undefined;
 const searchOptions: SearchOptions = { caseSensitive: false, wholeWord: false };
 const localKey = new PluginKey('local-source');
 const findKey = new PluginKey('find');
 
+function snapshot() {
+  if (textCache?.source === source && textCache.doc === view.state.doc) return textCache;
+  const ranges: { from: number; to: number }[] = [];
+  const text = source.serialize(toAst(view.state.doc), ranges);
+  return textCache = { source, doc: view.state.doc, text, ranges };
+}
 function currentText(): string {
-  if (local) return local.prefix + local.text + local.suffix;
-  if (textCache?.source === source && textCache.doc === view.state.doc) return textCache.text;
-  const text = source.serialize(toAst(view.state.doc));
-  textCache = { source, doc: view.state.doc, text }; return text;
+  return local ? local.prefix + local.text + local.suffix : snapshot().text;
 }
 function notify(message: string) { $('notice').textContent = message; $('notice').hidden = false; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => $('notice').hidden = true, 6000); }
 function status(value: string) { $('sync-state').textContent = value; $('sync-state').dataset.state = value === '未保存' ? 'dirty' : value.includes('冲突') ? 'conflict' : value.endsWith('中') ? 'busy' : 'saved'; }
@@ -98,19 +102,29 @@ function setFocusMode(enabled: boolean) {
 function flush() {
   if (!view || composing || conflictDraft !== undefined) return;
   const text = currentText();
-  saveState({ draft: text, base: confirmed, version, scroll: $('canvas').scrollTop });
-  if (inFlight) return;
-  const edits = minimalEdit(confirmed, text);
-  if (!edits.length) {
-    idleStatus();
-    if (requestSave) { requestSave = false; status('保存中'); send({ type: 'save' }); }
-    if (nextHistory !== undefined) { const redo = nextHistory; nextHistory = undefined; send({ type: redo ? 'redo' : 'undo' }); }
+  if (inFlight) {
+    saveState({ draft: text, base: confirmed, pending: true, version, scroll: $('canvas').scrollTop });
     return;
   }
-  inFlight = { id: `${++serial}`, text, base: confirmed }; status('同步中');
+  const edits = minimalEdit(confirmed, text);
+  if (!edits.length) {
+    if (loadState()?.draft !== undefined) saveState({ draft: undefined, base: undefined, pending: false, version });
+    idleStatus();
+    for (const type of afterEdits.splice(0)) {
+      if (type === 'save') status('保存中');
+      send({ type });
+    }
+    return;
+  }
+  saveState({ draft: text, base: confirmed, pending: true, version, scroll: $('canvas').scrollTop });
+  inFlight = { id: `${++serial}`, text }; status('同步中');
   send({ type: 'edit', id: inFlight.id, version, edits });
 }
-function history(redo: boolean) { if (local) closeSource(); nextHistory = redo; flush(); }
+function afterSync(type: 'undo' | 'redo' | 'save') {
+  if (conflictDraft !== undefined) { notify('请先比较并处理文档冲突。'); return; }
+  afterEdits.push(type); flush();
+}
+function history(redo: boolean) { if (local) closeSource(); afterSync(redo ? 'redo' : 'undo'); }
 function uniqueIds(tr: Transaction) {
   const seen = new Set<string>();
   tr.doc.descendants((n, pos) => { if (n.attrs.sid) { if (seen.has(n.attrs.sid)) tr.setNodeMarkup(pos, undefined, { ...n.attrs, sid: null }); else seen.add(n.attrs.sid); } });
@@ -119,18 +133,31 @@ function dispatch(tr: Transaction) {
   if (conflictDraft !== undefined && tr.docChanged) return;
   if (tr.docChanged) uniqueIds(tr);
   view.updateState(view.state.apply(tr));
-  for (const [id, pos] of pendingImages) pendingImages.set(id, tr.mapping.map(pos));
+  mapImagePositions(tr);
   if (tr.docChanged) flush();
   scheduleUI();
   if (!composing && !local && view.state.selection.$from.parent.textContent === '/' && view.state.selection.$from.parent.type === schema.nodes.paragraph) showInsert(true);
 }
+function mapImagePositions(tr: Transaction) {
+  if (!tr.docChanged) return;
+  for (const [id, pos] of pendingImages) {
+    const mapped = tr.mapping.mapResult(pos);
+    if (mapped.deletedAcross) pendingImages.delete(id);
+    else pendingImages.set(id, mapped.pos);
+  }
+}
 function readDOMSelection() {
-  if (!view || composing || local || !(view.state.selection instanceof TextSelection)) return;
+  if (!view || composing || local) return;
   const selection = window.getSelection();
   if (selection?.anchorNode && selection.focusNode && view.dom.contains(selection.anchorNode) && view.dom.contains(selection.focusNode)) {
     try {
       const anchor = view.posAtDOM(selection.anchorNode, selection.anchorOffset), head = view.posAtDOM(selection.focusNode, selection.focusOffset);
-      if (anchor !== view.state.selection.anchor || head !== view.state.selection.head) view.dispatch(view.state.tr.setSelection(TextSelection.between(view.state.doc.resolve(anchor), view.state.doc.resolve(head))));
+      if (anchor === view.state.selection.anchor && head === view.state.selection.head) return;
+      const doc = view.state.doc, $anchor = doc.resolve(anchor), $head = doc.resolve(head);
+      // A click can place a real text caret before Chromium's selectionchange
+      // replaces an old node/gap selection. Keep native node selections intact.
+      if (!(view.state.selection instanceof TextSelection) && !($anchor.parent.inlineContent && $head.parent.inlineContent)) return;
+      view.dispatch(view.state.tr.setSelection(TextSelection.between($anchor, $head)));
     } catch { /* Separate node-view selections belong to their own editor. */ }
   }
 }
@@ -164,7 +191,7 @@ function plugins() {
     searchPlugin(),
     keymap({
       'Mod-z': () => { history(false); return true; }, 'Mod-Shift-z': () => { history(true); return true; }, 'Mod-y': () => { history(true); return true; },
-      'Mod-s': () => { requestSave = true; flush(); return true; },
+      'Mod-s': () => { afterSync('save'); return true; },
       'Mod-b': toggleMark(schema.marks.strong), 'Mod-i': toggleMark(schema.marks.em), 'Mod-`': toggleMark(schema.marks.code),
       'Mod-k': () => { void editLink(); return true; }, 'Mod-f': () => { action('find'); return true; }, 'Mod-h': () => { action('find'); $<HTMLInputElement>('replacement').focus(); return true; },
       'Mod-Shift-f': () => { action('focus'); return true; }, 'Mod-Shift-o': () => { action('outline'); return true; },
@@ -191,13 +218,17 @@ function plugins() {
   ];
 }
 const actions: ViewActions = {
-  source: pos => openSource(pos), image: pos => void editImage(pos), history,
+  image: pos => void editImage(pos), history,
   copy: text => send({ type: 'copy', text }),
   resolve: (path, image) => {
-    if (imageURLs.has(path)) { image.src = imageURLs.get(path)!; return; }
+    if (/^data:image\//i.test(path)) { image.src = path; return; }
+    if (imageURLs.has(path)) { const url = imageURLs.get(path); if (url) image.src = url; return; }
     if (!imageElements.has(path)) imageElements.set(path, new Set()); imageElements.get(path)!.add(image);
-    clearTimeout(imageTimer); imageTimer = setTimeout(() => send({ type: 'resolveImages', paths: [...imageElements.keys()] }), 20);
-  }, error: notify,
+    clearTimeout(imageTimer); imageTimer = setTimeout(() => {
+      const paths = [...imageElements.keys()];
+      for (let i = 0; i < paths.length; i += 1000) send({ type: 'resolveImages', paths: paths.slice(i, i + 1000) });
+    }, 20);
+  },
 };
 function initialize(text: string) {
   source = new SourceDocument(text); const doc = fromSource(source);
@@ -283,20 +314,25 @@ function updateDocument(text: string, selection?: number) {
     const pos = Math.min(selection === undefined ? tr.mapping.map(oldSelection) : oldSelection, tr.doc.content.size);
     tr.setSelection(TextSelection.near(tr.doc.resolve(Math.max(0, pos))));
   }
+  mapImagePositions(tr);
   view.updateState(view.state.apply(tr)); $('canvas').scrollTop = scroll; scheduleUI();
 }
 function setConflict(draft: string, reason: string) {
   if (local) closeSource(false);
+  afterEdits.length = 0; acceptAfterRecovery = undefined;
   conflictDraft = draft; $('conflict').hidden = false; $('conflict-reason').textContent = reason; status('待处理冲突');
-  saveState({ draft, base: confirmed, version }); view.setProps({ editable: () => false });
+  saveState({ draft, base: confirmed, pending: true, version }); view.setProps({ editable: () => false });
 }
 function receive(message: HostMessage) {
   if (message.type === 'document') {
+    if (view && message.version < version) return;
     fileDirty = message.dirty;
     settings = message.settings; document.documentElement.style.setProperty('--body-size', `${settings.fontSize}px`); document.documentElement.style.setProperty('--body-leading', `${settings.lineHeight}`); document.documentElement.style.setProperty('--content-width', `${settings.contentWidth}px`); $('document-name').textContent = message.name;
     if (!view) {
       confirmed = message.text; version = message.version; initialize(message.text); idleStatus();
-      const recovered = loadState(); if (typeof recovered?.draft === 'string' && recovered.draft !== recovered.base && recovered.draft !== confirmed) setConflict(recovered.draft, '发现重载前未同步的编辑，可先比较并恢复。');
+      const recovered = loadState();
+      if (typeof recovered?.draft === 'string' && (recovered.pending || recovered.draft !== recovered.base) && recovered.draft !== confirmed) setConflict(recovered.draft, '发现重载前未同步的编辑，可先比较并恢复。');
+      else if (recovered?.draft !== undefined) saveState({ draft: undefined, base: undefined, pending: false, version });
       $('outline').hidden = !recovered?.ui?.outline;
       document.querySelector('[data-action="outline"]')!.setAttribute('aria-expanded', String(!$('outline').hidden));
       setContentZoom(recovered?.ui?.zoom);
@@ -304,8 +340,8 @@ function receive(message: HostMessage) {
       $('canvas').scrollTop = Number.isFinite(recovered?.scroll) ? Math.max(0, recovered.scroll) : 0;
       persistUI(); return;
     }
-    if (message.version <= version && message.text === confirmed) { if (!inFlight && conflictDraft === undefined) idleStatus(); return; }
-    if (inFlight || composing) { pendingRemote = message; return; }
+    if (message.text === confirmed && !inFlight && !composing) { version = message.version; if (conflictDraft === undefined) idleStatus(); return; }
+    if (inFlight || composing) { if (!pendingRemote || message.version >= pendingRemote.version) pendingRemote = message; return; }
     const localText = currentText(), old = confirmed; confirmed = message.text; version = message.version;
     if (conflictDraft !== undefined) return;
     if (localText === old) { if (local) closeSource(false); updateDocument(confirmed); idleStatus(); }
@@ -321,42 +357,64 @@ function receive(message: HostMessage) {
     confirmed = message.text; version = message.version;
     if (message.text !== sent.text) {
       const rebased = rebaseEdits(minimalEdit(sent.text, latest), minimalEdit(sent.text, message.text));
-      if (!rebased) { setConflict(latest, '同步期间发生重叠修改，草稿已保留。'); return; }
+      if (!rebased) { setConflict(latest, '同步期间发生重叠修改，草稿已保留。'); applyPendingRemote(); return; }
       if (local) closeSource(false); updateDocument(applyEdits(message.text, rebased));
     }
-    if (pendingRemote) { const pending = pendingRemote; pendingRemote = undefined; if (pending.version > version) receive(pending); }
+    applyPendingRemote();
     flush();
   } else if (message.type === 'conflict') {
-    const draft = currentText(); inFlight = undefined; confirmed = message.text; version = message.version; setConflict(draft, message.reason);
+    if (inFlight?.id !== message.id) return;
+    const draft = currentText(); inFlight = undefined; confirmed = message.text; version = message.version;
+    fileDirty = message.dirty; setConflict(draft, message.reason);
+    applyPendingRemote();
+  } else if (message.type === 'recovered') {
+    if (message.error) notify(message.error);
+    if (message.id !== acceptAfterRecovery) return;
+    acceptAfterRecovery = undefined;
+    if (message.error) return;
+    conflictDraft = undefined; $('conflict').hidden = true; updateDocument(confirmed);
+    view.setProps({ editable: () => !local && conflictDraft === undefined });
+    saveState({ base: undefined, draft: undefined, pending: false, version }); idleStatus();
   } else if (message.type === 'images') {
     for (const [path, url] of Object.entries(message.urls)) { imageURLs.set(path, url); for (const img of imageElements.get(path) ?? []) if (url) img.src = url; imageElements.delete(path); }
   } else if (message.type === 'image') {
+    if (local && message.path && conflictDraft === undefined) closeSource();
     const pos = pendingImages.get(message.id); pendingImages.delete(message.id);
     if (message.error) { notify(message.error); if (!inFlight && conflictDraft === undefined) idleStatus(); }
-    else if (message.path && pos !== undefined) { view.dispatch(view.state.tr.insert(Math.min(pos, view.state.doc.content.size), schema.nodes.image.create({ src: message.path, alt: '图片' }))); notify('图片已保存，并插入相对路径。'); }
+    else if (message.path) {
+      if (pos === undefined || conflictDraft !== undefined) {
+        notify(`图片已保存，请在处理文档修改后插入 ${message.path}`);
+        if (!inFlight && conflictDraft === undefined) idleStatus();
+      }
+      else { view.dispatch(view.state.tr.insert(Math.min(pos, view.state.doc.content.size), schema.nodes.image.create({ src: message.path, alt: '图片' }))); notify('图片已保存，并插入相对路径。'); }
+    }
   } else if (message.type === 'saved') {
     fileDirty = message.dirty;
     if (!inFlight && conflictDraft === undefined) idleStatus();
     if (!message.success) notify('文档尚未保存，请检查文件权限或重试。');
   } else if (message.type === 'notice') { notify(message.message); }
-  else if (message.type === 'error') { notify(message.message); if (inFlight) { inFlight = undefined; setConflict(currentText(), message.message); } }
+  else if (message.type === 'error') { notify(message.message); }
+}
+function applyPendingRemote() {
+  const pending = pendingRemote; pendingRemote = undefined;
+  if (pending && pending.version > version) receive(pending);
 }
 
 function topLevel(pos = view.state.selection.from) {
   const $pos = view.state.doc.resolve(Math.min(pos, view.state.doc.content.size));
-  const index = $pos.index(0); let offset = 0; for (let i = 0; i < Math.min(index, view.state.doc.childCount); i++) offset += view.state.doc.child(i).nodeSize;
-  return { index: Math.min(index, view.state.doc.childCount - 1), pos: Math.min(offset, view.state.doc.content.size), node: view.state.doc.child(Math.min(index, view.state.doc.childCount - 1)) };
+  const index = Math.min($pos.index(0), view.state.doc.childCount - 1);
+  return { index, pos: $pos.posAtIndex(index, 0), node: view.state.doc.child(index) };
 }
 function openSource(pos?: number) {
   if (local) { local.cm.focus(); return; }
   if (conflictDraft !== undefined) return;
-  const block = topLevel(pos), text = currentText(), parsed = parse(text).children ?? [], ast = parsed[block.index];
-  const from = ast?.position?.start.offset ?? 0, to = ast?.position?.end.offset ?? text.length;
+  const block = topLevel(pos), { text, ranges } = snapshot();
+  const { from, to } = ranges[block.index];
   const panel = document.createElement('div'); panel.className = 'source-panel'; panel.contentEditable = 'false';
   const header = document.createElement('div'); header.className = 'source-heading'; header.textContent = '段落源码';
   const hint = document.createElement('span'); hint.textContent = 'Esc / Ctrl+Enter 返回排版'; const done = document.createElement('button'); done.textContent = '完成'; done.onclick = () => closeSource(); header.append(hint, done); panel.append(header);
-  const cm = sourceEditor(panel, text.slice(from, to), value => { if (local) { local.text = value; flush(); scheduleUI(); } }, () => closeSource(), history);
-  local = { panel, cm, index: block.index, pos: block.pos, size: block.node.nodeSize, prefix: text.slice(0, from), suffix: text.slice(to), text: text.slice(from, to), selection: view.state.selection.from };
+  const cm = sourceEditor(panel, text.slice(from, to), value => { if (local) { local.text = value.replace(/\n/g, source.eol); flush(); scheduleUI(); } }, () => closeSource(), history);
+  local = { panel, cm, pos: block.pos, size: block.node.nodeSize, prefix: text.slice(0, from), suffix: text.slice(to), text: text.slice(from, to), selection: view.state.selection.from };
   view.setProps({ editable: () => !local && conflictDraft === undefined }); view.updateState(view.state.apply(view.state.tr));
   $('source-handle').hidden = true; $('bubble').hidden = true; $('mode-label').textContent = '段落源码';
   cm.focus(); scheduleUI();
@@ -365,34 +423,21 @@ function closeSource(commit = true) {
   if (!local) return;
   const text = currentText(), selection = local.selection, cm = local.cm; local = undefined;
   cm.destroy(); view.updateState(view.state.apply(view.state.tr));
-  if (commit) { updateDocument(text, selection); flush(); }
+  if (commit) { if (text !== snapshot().text) updateDocument(text, selection); flush(); }
   $('mode-label').textContent = '直接编辑 · Markdown'; view.focus(); scheduleUI();
 }
 function sourceOffset(pos = view.state.selection.from) {
-  const block = topLevel(pos); const ast = parse(currentText()).children?.[block.index]; return ast?.position?.start.offset ?? 0;
+  return local ? local.prefix.length : snapshot().ranges[topLevel(pos).index].from;
 }
 function scheduleUI() { cancelAnimationFrame(raf); raf = requestAnimationFrame(updateUI); }
 function updateUI() {
   if (!view) return;
   const state = view.state, selection = state.selection;
-  const info = documentInfo(state.doc), headings = $('headings');
+  const info = documentInfo(state.doc);
   const filter = $<HTMLInputElement>('outline-filter').value.toLocaleLowerCase();
-  const headingNodes = info.headings.filter(h => h.text.toLocaleLowerCase().includes(filter));
-  const signature = JSON.stringify([headingNodes, filter]);
-  if (signature !== headingSignature) {
-    headingSignature = signature; headings.replaceChildren(); activeHeading = undefined;
-    for (const {text,level,pos} of headingNodes) {
-      const b = document.createElement('button'); b.style.paddingLeft = `${10 + (level - 1) * 12}px`; b.dataset.pos = `${pos}`; b.title = text || '未命名章节';
-      const levelTag = document.createElement('span'); levelTag.className = 'heading-level'; levelTag.textContent = `H${level}`; levelTag.setAttribute('aria-hidden', 'true');
-      const label = document.createElement('span'); label.textContent = text || '未命名章节'; b.append(levelTag, label);
-      b.onclick = () => {
-        if (local) closeSource();
-        const target = TextSelection.near(view.state.doc.resolve(Math.min(pos + 1, view.state.doc.content.size)));
-        view.dispatch(view.state.tr.setSelection(target).scrollIntoView()); view.focus();
-        if (window.innerWidth <= 760) action('outline');
-      }; headings.append(b);
-    }
-    if (!headings.children.length) { const p = document.createElement('p'); p.className = 'empty-hint'; p.textContent = filter ? '没有匹配的章节' : '使用标题组织文档'; headings.append(p); }
+  if (!$('outline').hidden && (outlineDoc !== state.doc || lastOutlineFilter !== filter)) {
+    outlineDoc = state.doc; lastOutlineFilter = filter;
+    updateOutline(filter);
   }
   $('heading-count').textContent = `${info.headings.length} 节`;
   updateActiveHeading();
@@ -416,6 +461,38 @@ function updateUI() {
   const handle = $('source-handle'); handle.hidden = !!local || !view.hasFocus();
   if (!handle.hidden) { const block = topLevel(); const dom = view.nodeDOM(block.pos) as HTMLElement; if (dom?.getBoundingClientRect) { const rect = dom.getBoundingClientRect(); handle.style.top = `${Math.max(64, rect.top)}px`; handle.style.left = `${Math.max(2, rect.left - 44)}px`; } }
 }
+function updateOutline(filter: string) {
+  const headings = $('headings');
+  const visible = documentInfo(view.state.doc).headings
+    .map(({ text, level }, index) => ({ text, level, index }))
+    .filter(heading => heading.text.toLocaleLowerCase().includes(filter));
+  // Body edits can move every heading while leaving every outline label intact.
+  const signature = JSON.stringify([visible, filter]);
+  if (signature === headingSignature) return;
+  headingSignature = signature; headings.replaceChildren(); activeHeading = undefined;
+  for (const { text, level, index } of visible) {
+    const button = document.createElement('button');
+    button.style.paddingLeft = `${10 + (level - 1) * 12}px`;
+    button.dataset.headingIndex = String(index); button.title = text || '未命名章节';
+    const levelTag = document.createElement('span'); levelTag.className = 'heading-level';
+    levelTag.textContent = `H${level}`; levelTag.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span'); label.textContent = button.title;
+    button.append(levelTag, label);
+    button.onclick = () => {
+      if (local) closeSource();
+      const current = documentInfo(view.state.doc).headings[index];
+      if (!current) return;
+      const target = TextSelection.near(view.state.doc.resolve(current.pos + 1));
+      view.dispatch(view.state.tr.setSelection(target).scrollIntoView()); view.focus();
+      if (window.innerWidth <= 760) action('outline');
+    };
+    headings.append(button);
+  }
+  if (!visible.length) {
+    const hint = document.createElement('p'); hint.className = 'empty-hint';
+    hint.textContent = filter ? '没有匹配的章节' : '使用标题组织文档'; headings.append(hint);
+  }
+}
 function updateActiveHeading() {
   const canvas = $('canvas'), total = canvas.scrollHeight - canvas.clientHeight;
   $('reading-progress').textContent = `${total <= 0 ? 100 : Math.min(100, Math.round(canvas.scrollTop / total * 100))}%`;
@@ -428,7 +505,7 @@ function updateActiveHeading() {
   }
   const heading = headings[index];
   $('section-label').textContent = heading?.text || 'Markdown';
-  const next = heading ? $('headings').querySelector<HTMLElement>(`button[data-pos="${heading.pos}"]`) ?? undefined : undefined;
+  const next = heading && !$('outline').hidden ? $('headings').querySelector<HTMLElement>(`button[data-heading-index="${index}"]`) ?? undefined : undefined;
   if (next !== activeHeading) {
     activeHeading?.classList.remove('active'); activeHeading?.removeAttribute('aria-current');
     next?.classList.add('active'); next?.setAttribute('aria-current', 'location'); activeHeading = next;
@@ -447,32 +524,50 @@ async function form(title: string, fields: { name: string; label: string; value?
   return new Promise(resolve => dialog.addEventListener('close', () => { const result = dialog.returnValue === 'ok' ? Object.fromEntries(new FormData(dialog.querySelector('form')!).entries()) as Record<string,string> : undefined; resolve(result); }, { once: true }));
 }
 async function editLink() {
-  const { from, to, $from } = view.state.selection;
+  if (local) closeSource();
+  const doc = view.state.doc, { $from } = view.state.selection;
+  let { from, to } = view.state.selection;
   const mark = $from.marks().find(m => m.type === schema.marks.link) ?? $from.nodeAfter?.marks.find(m => m.type === schema.marks.link);
-  const values = await form('编辑链接', [{ name:'text', label:'显示文字', value: view.state.doc.textBetween(from, to) }, { name:'url', label:'链接地址（留空移除链接）', value: mark?.attrs.href }, { name:'title', label:'标题', value: mark?.attrs.title }]);
-  if (!values) return;
-  if (from === to && !mark && !values.text && !values.url) { view.focus(); return; }
-  let tr = view.state.tr;
   if (from === to && mark) {
-    const start = $from.start(), parent = $from.parent; let a = from, b = to;
-    parent.forEach((n, offset) => { if (n.marks.some(m => m.eq(mark))) { const s = start + offset, e = s + n.nodeSize; if (s <= from && e >= from) { a = s; b = e; } } });
-    tr.removeMark(a, b, schema.marks.link); if (values.url) tr.addMark(a, b, schema.marks.link.create({ href: values.url, title: values.title || null }));
-  } else if (from === to) tr.replaceSelectionWith(schema.text(values.text || values.url, values.url ? [schema.marks.link.create({ href: values.url, title: values.title || null })] : []));
-  else { tr.removeMark(from, to, schema.marks.link); if (values.url) tr.addMark(from, to, schema.marks.link.create({ href: values.url, title: values.title || null })); }
+    const linked = (index: number) => !!mark.isInSet($from.parent.maybeChild(index)?.marks ?? []);
+    let first = $from.index();
+    if (!linked(first)) first--;
+    let end = first + 1;
+    while (first > 0 && linked(first - 1)) first--;
+    while (end < $from.parent.childCount && linked(end)) end++;
+    from = $from.posAtIndex(first); to = $from.posAtIndex(end);
+  }
+  const label = doc.textBetween(from, to, '\n');
+  const values = await form('编辑链接', [{ name:'text', label:'显示文字', value: label }, { name:'url', label:'链接地址（留空移除链接）', value: mark?.attrs.href }, { name:'title', label:'标题', value: mark?.attrs.title }]);
+  if (!values) return;
+  if (doc !== view.state.doc || conflictDraft !== undefined) { notify('文档已变化，请重新选择链接。'); return; }
+  const tr = view.state.tr;
+  const newLabel = values.text || (from === to ? values.url : label);
+  if (newLabel !== label) { tr.insertText(newLabel, from, to); to = from + newLabel.length; }
+  tr.removeMark(from, to, schema.marks.link);
+  if (values.url) {
+    const title = values.title || null;
+    const link = mark?.attrs.href === values.url && mark.attrs.title === title ? mark : schema.marks.link.create({ href: values.url, title });
+    tr.addMark(from, to, link);
+  }
   view.dispatch(tr); view.focus();
 }
 async function editImage(pos?: number) {
-  const node = pos === undefined ? undefined : view.state.doc.nodeAt(pos);
+  const doc = view.state.doc, node = pos === undefined ? undefined : doc.nodeAt(pos);
   const values = await form(node ? '编辑图片' : '插入图片', [{ name:'src', label:'路径或 URL', value: node?.attrs.src, required:true }, { name:'alt', label:'替代文字', value: node?.attrs.alt }, { name:'title', label:'标题', value: node?.attrs.title }]);
   if (!values) return;
-  const attrs = { ...node?.attrs, src: values.src, alt: values.alt, title: values.title || null, reference: null };
+  if (doc !== view.state.doc || conflictDraft !== undefined) { notify('文档已变化，请重新选择图片位置。'); return; }
+  const title = values.title || null;
+  const reference = node && values.src === node.attrs.src && title === node.attrs.title ? node.attrs.reference : null;
+  const attrs = { ...node?.attrs, src: values.src, alt: values.alt, title, reference };
   view.dispatch(pos === undefined ? view.state.tr.replaceSelectionWith(schema.nodes.image.create(attrs)) : view.state.tr.setNodeMarkup(pos, undefined, attrs)); view.focus();
 }
 async function importImages(files: File[]) {
   for (const file of files) {
     if (file.size > 25 * 1024 * 1024) { notify('图片不能大于 25 MB。'); continue; }
     const id = `image-${++serial}`; pendingImages.set(id, view.state.selection.from); status('保存图片中');
-    try { send({ type: 'image', id, name: file.name || 'image.png', bytes: Array.from(new Uint8Array(await file.arrayBuffer())) }); } catch (error: any) { pendingImages.delete(id); notify(error.message); }
+    try { send({ type: 'image', id, name: file.name || 'image.png', bytes: Array.from(new Uint8Array(await file.arrayBuffer())) }); }
+    catch (error: any) { pendingImages.delete(id); notify(error.message); if (!pendingImages.size && !inFlight && conflictDraft === undefined) idleStatus(); }
   }
 }
 const insertions = [
@@ -529,7 +624,7 @@ function findNext(direction: number) {
   const all = matches(); if (!all.length) return;
   currentMatch = currentMatch < 0 ? direction < 0 ? all.length - 1 : 0 : (currentMatch + direction + all.length) % all.length;
   const offset = all[currentMatch].from;
-  const parsed = parse(currentText()).children ?? []; const index = parsed.findIndex(n => n.position!.start.offset <= offset && n.position!.end.offset >= offset);
+  const index = snapshot().ranges.findIndex(range => range.from <= offset && range.to > offset);
   if (index >= 0) { let pos = 0; for (let i=0; i<index; i++) pos += view.state.doc.child(i).nodeSize; view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))).scrollIntoView()); }
   matches();
 }
@@ -547,7 +642,7 @@ function action(id: string) {
   if (conflictDraft !== undefined && !['outline','find','close-find','find-prev','find-next','match-case','match-word','native','focus','help','copy-markdown'].includes(id)) { notify('请先比较并处理文档冲突。'); return; }
   if (['bullet','ordered','quote'].includes(id)) { void insert(id); return; }
   if (id.startsWith('align-')) { run(alignColumn(id.slice(6))); return; }
-  const commands: Record<string, import('@milkdown/kit/prose/state').Command> = { bold:toggleMark(schema.marks.strong), italic:toggleMark(schema.marks.em), strike:toggleMark(schema.marks.strike), code:toggleMark(schema.marks.code), 'row-add':addRowAfter, 'col-add':addColumnAfter, 'row-delete':deleteRow, 'col-delete':deleteColumn, 'table-delete':deleteTable, 'align-left':setCellAttr('align','left'), 'align-center':setCellAttr('align','center'), 'align-right':setCellAttr('align','right') };
+  const commands: Record<string, import('@milkdown/kit/prose/state').Command> = { bold:toggleMark(schema.marks.strong), italic:toggleMark(schema.marks.em), strike:toggleMark(schema.marks.strike), code:toggleMark(schema.marks.code), 'row-add':addRowAfter, 'col-add':addColumnAfter, 'row-delete':deleteRow, 'col-delete':deleteColumn, 'table-delete':deleteTable };
   if (commands[id]) { if (local) closeSource(); run(commands[id]); return; }
   switch (id) {
     case 'outline': $('outline').hidden = !$('outline').hidden; document.querySelector('[data-action="outline"]')!.setAttribute('aria-expanded', String(!$('outline').hidden)); persistUI(); scheduleUI(); break;
@@ -617,11 +712,14 @@ $('block-type').addEventListener('change', () => {
 });
 $('search').addEventListener('input', () => { currentMatch = -1; matches(); view.dispatch(view.state.tr); });
 $('search').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); findNext(e.shiftKey ? -1 : 1); } });
-$('recover').onclick = () => { if (conflictDraft !== undefined) send({ type:'recover', text:conflictDraft }); };
-$('accept-remote').onclick = async () => {
-  if (conflictDraft !== undefined) send({ type:'recover', text:conflictDraft });
-  conflictDraft = undefined; $('conflict').hidden = true; if (local) closeSource(false); updateDocument(confirmed); view.setProps({ editable: () => !local && conflictDraft === undefined }); saveState({ base:confirmed, draft:confirmed, version }); idleStatus();
-};
+function recover(accept: boolean) {
+  if (conflictDraft === undefined || acceptAfterRecovery) return;
+  const id = `recover-${++serial}`;
+  if (accept) acceptAfterRecovery = id;
+  send({ type: 'recover', id, text: conflictDraft });
+}
+$('recover').onclick = () => recover(false);
+$('accept-remote').onclick = () => recover(true);
 document.addEventListener('keydown', e => {
   if (!view || e.defaultPrevented || e.isComposing || composing || document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
@@ -636,6 +734,6 @@ document.addEventListener('keydown', e => {
     else if (!$('find-bar').hidden) action('close-find');
     else if (focusMode) setFocusMode(false);
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); requestSave = true; flush(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); afterSync('save'); }
 });
 listen(receive); send({ type:'ready' });

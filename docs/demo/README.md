@@ -27,4 +27,6 @@ node scripts/encode-continuous-demo.mjs
 
 原始帧与 GIF / MP4 审阅稿位于本地 `artifacts/demos/review-v6/`，不纳入 Git。`capture.json` 保留逐帧时间、滚动位置与连续文档检查点；`scripts/demo.html` 和录制脚本仅用于文档制作，不修改扩展运行时。
 
+连续演示编码完成后也会更新 `docs/demo/overview.gif` 和 `manifest.json`。旧版分段编码脚本默认把结果写入 `artifacts/demos/legacy-clips/`，旧版合并脚本写入自己的审阅目录。
+
 该连续演示稿已于 2026-09-27 获用户确认，用于 0.2.7 的商店说明。README 的动图链接固定到资产提交；发布前核对公开下载哈希。商店与安装验证记录保存在本地 artifacts/marketplace/verification-0.2.7.json，以实际完成状态为准。

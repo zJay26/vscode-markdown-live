@@ -30,7 +30,7 @@ npm run build
 | 宿主通信、保存、撤销、资源路径 | 构建后运行 `npm run test:host`，在相关 Windows / Remote WSL 环境验证 |
 | 发布和安装包 | `npm run package`，检查 VSIX 内容并在隔离配置中安装验证 |
 
-`test:e2e` 默认使用 Microsoft Edge；其他环境需准备相应浏览器。CI 只运行类型检查、核心测试和构建。通过这些检查并不表示真实宿主、中文输入法或安装包已经验证。
+`test:e2e` 默认使用 Microsoft Edge，其他环境可通过 `MARKDOWN_LIVE_BROWSER_EXECUTABLE` 指定 Chromium。CI 运行类型检查、核心测试和构建。真实宿主、中文输入法及安装包需单独验证。
 
 ## 修改时保留的行为
 

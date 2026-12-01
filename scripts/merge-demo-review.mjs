@@ -1,6 +1,6 @@
 // Join the approved-order review scenes from their original PNG frames.
 // This avoids decoding/requantizing GIFs and preserves the existing pacing.
-import { readFile, writeFile, copyFile, stat } from 'node:fs/promises';
+import { readFile, writeFile, stat } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -43,6 +43,4 @@ const manifest = {
   sha256: createHash('sha256').update(bytes).digest('hex'), order: [1, 3, 2], sections,
 };
 await writeFile(path.join(directory, 'overview-manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-await copyFile(path.join(directory, 'overview.gif'), 'docs/demo/overview.gif');
-await writeFile('docs/demo/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
 console.log(JSON.stringify(manifest));

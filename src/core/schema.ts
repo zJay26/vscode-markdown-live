@@ -22,7 +22,7 @@ export const schema = new Schema({
       toDOM: n => ['div', { class: 'pandoc-div', 'data-pandoc-div': n.attrs.attributes, 'data-pandoc-opening': n.attrs.opening, 'data-pandoc-closing': n.attrs.closing, 'data-custom-style': divStyle(n.attrs.attributes) }, 0],
     },
     bullet_list: { attrs: { ...sid, spread: { default: false } }, content: 'list_item+', group: 'block', parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', 0] },
-    ordered_list: { attrs: { ...sid, order: { default: 1 }, spread: { default: false } }, content: 'list_item+', group: 'block', parseDOM: [{ tag: 'ol', getAttrs: e => ({ order: +(e as HTMLElement).getAttribute('start')! || 1 }) }], toDOM: n => ['ol', { start: n.attrs.order }, 0] },
+    ordered_list: { attrs: { ...sid, order: { default: 1 }, spread: { default: false } }, content: 'list_item+', group: 'block', parseDOM: [{ tag: 'ol', getAttrs: e => ({ order: (e as HTMLOListElement).start }) }], toDOM: n => ['ol', { start: n.attrs.order }, 0] },
     list_item: { attrs: { ...sid, checked: { default: null }, spread: { default: false } }, content: 'paragraph block*', defining: true, parseDOM: [{ tag: 'li' }], toDOM: n => ['li', n.attrs.checked === null ? {} : { 'data-checked': String(n.attrs.checked), class: 'task-item' }, 0] },
     code_block: { attrs: { ...sid, language: { default: '' }, meta: { default: null } }, content: 'text*', marks: '', group: 'block', code: true, defining: true, parseDOM: [{ tag: 'pre', preserveWhitespace: 'full' }], toDOM: n => ['pre', { 'data-language': n.attrs.language }, ['code', 0]] },
     horizontal_rule: { attrs: sid, group: 'block', parseDOM: [{ tag: 'hr' }], toDOM: () => ['hr'] },
@@ -38,11 +38,12 @@ export const schema = new Schema({
     opaque_inline: { inline: true, group: 'inline', atom: true, attrs: { ...sid, raw: {}, ast: {} }, toDOM: n => ['code', { class: 'opaque-inline' }, n.attrs.raw] },
   } as Record<string, NodeSpec>,
   marks: {
+    // A link spans its formatted runs, including inline code.
+    link: { attrs: { href: { default: '' }, title: { default: null }, reference: { default: null } }, inclusive: false, parseDOM: [{ tag: 'a[href]', getAttrs: e => ({ href: (e as HTMLAnchorElement).getAttribute('href'), title: (e as HTMLAnchorElement).title || null }) }], toDOM: m => ['a', { href: m.attrs.href, title: m.attrs.title }, 0] },
     strong: { parseDOM: [{ tag: 'strong' }, { tag: 'b' }], toDOM: () => ['strong', 0] },
     em: { parseDOM: [{ tag: 'em' }, { tag: 'i' }], toDOM: () => ['em', 0] },
     strike: { parseDOM: [{ tag: 's' }, { tag: 'del' }], toDOM: () => ['del', 0] },
     code: { code: true, excludes: '_', parseDOM: [{ tag: 'code' }], toDOM: () => ['code', 0] },
-    link: { attrs: { href: { default: '' }, title: { default: null }, reference: { default: null } }, inclusive: false, parseDOM: [{ tag: 'a[href]', getAttrs: e => ({ href: (e as HTMLAnchorElement).getAttribute('href'), title: (e as HTMLAnchorElement).title || null }) }], toDOM: m => ['a', { href: m.attrs.href, title: m.attrs.title }, 0] },
   },
 });
 
@@ -95,7 +96,6 @@ export function fromSource(source: SourceDocument): PMNode {
   source.setBaseline(toAst(doc)); return doc;
 }
 function wrapMark(n: Ast, mark: Mark): Ast {
-  if (mark.type.name === 'code') return { type: 'inlineCode', value: n.value ?? '' };
   if (mark.type.name === 'link') return mark.attrs.reference
     ? { type: 'linkReference', ...mark.attrs.reference, children: [n] }
     : { type: 'link', url: mark.attrs.href, title: mark.attrs.title, children: [n] };
@@ -123,7 +123,7 @@ function convertAst(n: PMNode): Ast {
   let ast: Ast;
   switch (n.type.name) {
     case 'doc': return { type: 'root', children: children() };
-    case 'text': ast = { type: 'text', value: n.text! }; break;
+    case 'text': ast = { type: schema.marks.code.isInSet(n.marks) ? 'inlineCode' : 'text', value: n.text! }; break;
     case 'paragraph': return { type: 'paragraph', ...id, children: inlines() };
     case 'heading': return { type: 'heading', ...id, depth: n.attrs.level, children: inlines() };
     case 'blockquote': return { type: 'blockquote', ...id, children: children() };
@@ -134,7 +134,7 @@ function convertAst(n: PMNode): Ast {
     case 'math_block': return { type: 'math', ...id, value: n.attrs.value, meta: n.attrs.meta };
     case 'horizontal_rule': return { type: 'thematicBreak', ...id };
     case 'footnote_definition': return { type: 'footnoteDefinition', ...id, identifier: n.attrs.identifier, label: n.attrs.label, children: children() };
-    case 'opaque': case 'opaque_inline': return { ...JSON.parse(n.attrs.ast), ...id };
+    case 'opaque': case 'opaque_inline': ast = { ...JSON.parse(n.attrs.ast), _id: n.attrs.sid ?? undefined }; break;
     case 'table': return { type: 'table', ...id, align: Array.from({ length: n.firstChild!.childCount }, (_, i) => n.firstChild!.child(i).attrs.align), children: children() };
     case 'table_row': return { type: 'tableRow', ...id, children: children() };
     case 'table_cell': case 'table_header': { const cells: Ast[] = []; n.forEach(p => p.forEach(c => cells.push(structuredClone(toAst(c))))); return { type: 'tableCell', ...id, children: mergeInline(cells) }; }
@@ -146,5 +146,5 @@ function convertAst(n: PMNode): Ast {
       : { type: 'image', ...id, url: n.attrs.src, alt: n.attrs.alt, title: n.attrs.title }; break;
     default: throw new Error(`Unsupported node ${n.type.name}`);
   }
-  return [...n.marks].reverse().reduce(wrapMark, ast);
+  return [...n.marks].reverse().reduce((child, mark) => mark.type === schema.marks.code ? child : wrapMark(child, mark), ast);
 }

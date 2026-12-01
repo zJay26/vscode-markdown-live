@@ -17,12 +17,14 @@ const infoCache = new WeakMap<PMNode, ReturnType<typeof collectInfo>>();
 const blockMetrics = new WeakMap<PMNode, ReturnType<typeof measureText>>();
 function collectInfo(doc: PMNode) {
   const headings: Heading[] = [], usedSlugs = new Set<string>();
+  const suffixes = new Map<string, number>();
   let tasks = 0, completed = 0, characters = 0, words = 0, readingUnits = 0;
   doc.descendants((node, pos) => {
     if (node.type.name === 'heading') {
       const base = node.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M}_\s-]/gu, '').replace(/\s/g, '-');
-      let slug = base, suffix = 0;
+      let slug = base, suffix = suffixes.get(base) ?? 0;
       while (usedSlugs.has(slug)) slug = `${base}-${++suffix}`;
+      suffixes.set(base, suffix);
       usedSlugs.add(slug);
       headings.push({ text: node.textContent, level: node.attrs.level, pos, slug });
     }

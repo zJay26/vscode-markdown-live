@@ -1,10 +1,11 @@
 // One page, one document, one uninterrupted sequence of actual editor actions.
 // Only the presentation pointer, captions, eased scrolling and loop fade are staged.
 import { chromium, expect } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const url = process.env.DEMO_URL || 'http://127.0.0.1:4192';
+const { version: extensionVersion } = JSON.parse(await readFile('package.json', 'utf8'));
 const output = path.resolve(process.env.DEMO_OUTPUT || 'artifacts/demos/review-v6');
 await mkdir(path.join(output, 'frames'), { recursive: true });
 const fps = 50, dt = 1 / fps;
@@ -176,7 +177,7 @@ try {
   }
   stage = 'loop-fade'; await fade(0, 1, .46); await snap(.12);
   if (errors.length) throw new Error(errors.join('\n'));
-  await writeFile(path.join(output, 'capture.json'), JSON.stringify({ createdAt: new Date().toISOString(), continuous: true, pageLoads: 1, documentResets: 0, caret: 'steady-native', width: 1920, height: 1284, fps, seconds: Number(elapsed.toFixed(2)), order: [1, 3, 2], frames, checkpoints, finalText, errors }, null, 2) + '\n');
+  await writeFile(path.join(output, 'capture.json'), JSON.stringify({ createdAt: new Date().toISOString(), extensionVersion, continuous: true, pageLoads: 1, documentResets: 0, caret: 'steady-native', width: 1920, height: 1284, fps, seconds: Number(elapsed.toFixed(2)), order: [1, 3, 2], frames, checkpoints, finalText, errors }, null, 2) + '\n');
   console.log(`Complete: ${frames.length} PNG frames, ${elapsed.toFixed(2)}s, one continuous document.`);
 } catch (error) {
   if (page) await page.screenshot({ path: path.join(output, 'failure.png') }).catch(() => {});

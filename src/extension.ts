@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { applyEdits, minimalEdit, rebaseEdits, type ClientMessage, type HostMessage, type Settings } from './shared/protocol';
+import { validatedEdits, minimalEdit, rebaseEdits, type ClientMessage, type HostMessage, type Settings } from './shared/protocol';
 
 interface Session { document: vscode.TextDocument; panels: Set<vscode.WebviewPanel>; history: Map<number, string>; queue: Promise<unknown>; origin?: vscode.WebviewPanel }
 export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vscode.Disposable {
@@ -52,7 +52,11 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
       .replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${panel.webview.cspSource} https: http: data:; script-src 'nonce-${nonce}' ${panel.webview.cspSource}; style-src ${panel.webview.cspSource} 'unsafe-inline'; font-src ${panel.webview.cspSource}; worker-src blob:; connect-src ${panel.webview.cspSource};">`);
     const messageSubscription = panel.webview.onDidReceiveMessage((message: ClientMessage) => {
       const s = session!;
-      s.queue = s.queue.then(() => this.handleMessage(s, panel, message)).catch(error => this.post(panel, { type: 'error', message: String(error.message ?? error) }));
+      s.queue = s.queue.then(() => this.handleMessage(s, panel, message)).catch(error => {
+        const reason = String(error?.message ?? error);
+        if (message.type === 'edit') this.conflict(panel, document, message.id, reason);
+        else this.post(panel, { type: 'error', message: reason });
+      });
     });
     const viewSubscription = panel.onDidChangeViewState(() => { if (panel.active) this.active = { panel, document }; });
     panel.onDidDispose(() => {
@@ -65,6 +69,9 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
     if (!document) return;
     const editor = await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false });
     const p = document.positionAt(offset); editor.selection = new vscode.Selection(p, p); editor.revealRange(new vscode.Range(p, p), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
+  }
+  private conflict(panel: vscode.WebviewPanel, document: vscode.TextDocument, id: string, reason: string) {
+    this.post(panel, { type: 'conflict', id, text: document.getText(), version: document.version, dirty: document.isDirty, reason });
   }
   private async saveDocument(document: vscode.TextDocument): Promise<boolean> {
     const clean = () => !document.isDirty && !document.isUntitled;
@@ -104,18 +111,19 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
         catch { this.post(panel, { type: 'notice', message: '无法访问剪贴板，请重试。' }); }
         break;
       }
-      case 'undo': case 'redo': await vscode.commands.executeCommand(message.type); break;
+      case 'undo': case 'redo':
+        if (panel.active) await vscode.commands.executeCommand(message.type);
+        else this.post(panel, { type: 'notice', message: '请回到此文档后再撤销或重做。' });
+        break;
       case 'edit': {
         const base = session.history.get(message.version), current = document.getText();
-        let edits = message.edits;
-        if (base === undefined) { this.post(panel, { type: 'conflict', id: message.id, text: current, version: document.version, reason: '原始版本已过期，请比较后恢复编辑。' }); break; }
-        applyEdits(base, edits); // Validate before rebasing.
+        if (base === undefined) { this.conflict(panel, document, message.id, '原始版本已过期，请比较后恢复编辑。'); break; }
+        let edits = validatedEdits(base, message.edits);
         if (base !== current) {
           const rebased = rebaseEdits(edits, minimalEdit(base, current));
-          if (!rebased) { this.post(panel, { type: 'conflict', id: message.id, text: current, version: document.version, reason: '文件在同一位置发生了其他修改，待提交内容已保留。' }); break; }
+          if (!rebased) { this.conflict(panel, document, message.id, '文件在同一位置发生了其他修改，待提交内容已保留。'); break; }
           edits = rebased;
         }
-        applyEdits(current, edits);
         const workspaceEdit = new vscode.WorkspaceEdit();
         for (const e of edits) workspaceEdit.replace(document.uri, new vscode.Range(document.positionAt(e.from), document.positionAt(e.to)), e.text);
         session.origin = panel;
@@ -123,22 +131,23 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
         try { ok = await vscode.workspace.applyEdit(workspaceEdit); } finally { session.origin = undefined; }
         this.remember(session);
         if (ok) this.post(panel, { type: 'ack', id: message.id, text: document.getText(), version: document.version, dirty: document.isDirty });
-        else this.post(panel, { type: 'conflict', id: message.id, text: document.getText(), version: document.version, reason: 'VS Code 未接受修改，内容已保留，可比较并恢复。' });
+        else this.conflict(panel, document, message.id, 'VS Code 未接受修改，内容已保留，可比较并恢复。');
         break;
       }
       case 'resolveImages': {
-        const urls: Record<string, string> = {};
+        const urls: Record<string, string> = Object.create(null);
         for (const path of message.paths.slice(0, 1000)) {
-          try { const uri = this.resource(document.uri, path); urls[path] = /^https?:$/.test(uri.scheme + ':') ? uri.toString() : panel.webview.asWebviewUri(uri).toString(); } catch { /* Invalid image stays visible as alt text. */ }
+          try { const uri = this.resource(document.uri, path); urls[path] = ['http', 'https'].includes(uri.scheme) ? uri.toString() : panel.webview.asWebviewUri(uri).toString(); }
+          catch { urls[path] = ''; }
         }
         this.post(panel, { type: 'images', urls }); break;
       }
       case 'image': {
         try {
-          if (document.isUntitled) { if (!(await document.save())) throw new Error('请先保存文档，再插入图片。'); }
+          if (document.isUntitled) throw new Error('请先保存文档，再插入图片。');
           if (!Array.isArray(message.bytes) || !message.bytes.length || message.bytes.length > 25 * 1024 * 1024 || message.bytes.some(b => !Number.isInteger(b) || b < 0 || b > 255)) throw new Error('图片为空、无效或大于 25 MB。');
           const name = posix.basename(document.uri.path).replace(/\.[^.]+$/, '');
-          const directory = this.settings(document.uri).assetsDirectory.replaceAll('${documentName}', name).replaceAll('\\', '/');
+          const directory = this.settings(document.uri).assetsDirectory.replaceAll('${documentName}', () => name).replaceAll('\\', '/');
           if (!directory || directory.startsWith('/') || directory.split('/').includes('..') || directory.includes(':')) throw new Error('图片目录必须是文档目录内的相对路径。');
           const ext = /\.(png|jpe?g|gif|webp|svg|avif)$/i.exec(message.name)?.[1]?.toLowerCase();
           if (!ext) throw new Error('支持 PNG、JPEG、GIF、WebP、SVG 和 AVIF 图片。');
@@ -146,7 +155,7 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
           const folder = vscode.Uri.joinPath(document.uri, '..', directory);
           await vscode.workspace.fs.createDirectory(folder);
           await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(folder, filename), Uint8Array.from(message.bytes));
-          this.post(panel, { type: 'image', id: message.id, path: `${directory}/${filename}` });
+          this.post(panel, { type: 'image', id: message.id, path: `${directory}/${filename}`.replace(/[%?#]/g, encodeURIComponent) });
         } catch (error: any) { this.post(panel, { type: 'image', id: message.id, error: error.message }); }
         break;
       }
@@ -157,8 +166,12 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
         break;
       }
       case 'recover': {
-        const draft = await vscode.workspace.openTextDocument({ content: message.text, language: 'markdown' });
-        await vscode.commands.executeCommand('vscode.diff', document.uri, draft.uri, 'Markdown Live：当前文件 ↔ 待恢复编辑'); break;
+        try {
+          const draft = await vscode.workspace.openTextDocument({ content: message.text, language: 'markdown' });
+          await vscode.commands.executeCommand('vscode.diff', document.uri, draft.uri, 'Markdown Live：当前文件 ↔ 待恢复编辑');
+          this.post(panel, { type: 'recovered', id: message.id });
+        } catch (error) { this.post(panel, { type: 'recovered', id: message.id, error: `无法打开恢复草稿：${String(error)}` }); }
+        break;
       }
     }
   }

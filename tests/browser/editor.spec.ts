@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 async function setDocument(page: Page, text: string) { await page.evaluate(text => window.markdownLiveTest.setDocument(text), text); await expect.poll(()=>page.evaluate(()=>window.markdownLiveTest.getText())).toBe(text); }
 async function text(page: Page) { return page.evaluate(()=>window.markdownLiveTest.getText()); }
 test.beforeEach(async ({page})=>{await page.goto('/'); await expect(page.getByRole('textbox',{name:'Markdown 可视化编辑区'})).toBeVisible();});
@@ -45,6 +45,7 @@ test('two thousand lines open and typing performance',async({page})=>{
   const latencies:number[]=[];for(let i=0;i<20;i++){const ms=await page.evaluate(async()=>{const start=performance.now();const v=window.markdownLiveTest.view;v.dispatch(v.state.tr.insertText('x'));await new Promise(requestAnimationFrame);return performance.now()-start;});latencies.push(ms);}
   latencies.sort((a,b)=>a-b);const p95=latencies[Math.floor(latencies.length*.95)-1];
   const performanceReport = JSON.stringify({ measuredAt: new Date().toISOString(), lines:doc.split('\n').length,openMs,inputP95Ms:p95,latencies },null,2);
+  await mkdir('artifacts', { recursive:true });
   await writeFile('artifacts/performance.json', performanceReport);
   await test.info().attach('performance.json',{body:performanceReport,contentType:'application/json'});
   expect(openMs).toBeLessThan(2000);expect(p95).toBeLessThan(50);await page.screenshot({path:'artifacts/editor-long-document.png'});
@@ -77,6 +78,16 @@ test('light, dark, narrow layout and no startup errors',async({page})=>{
   await page.evaluate(()=>{document.body.classList.add('vscode-dark');document.documentElement.style.cssText+=';--vscode-editor-background:#1e1e1e;--vscode-editor-foreground:#d4d4d4;--vscode-panel-border:#454545;--vscode-editorWidget-background:#252526;--vscode-list-hoverBackground:#2a2d2e;--vscode-descriptionForeground:#aaa;--vscode-textLink-foreground:#75beff;';});
   await expect(page.locator('#headings button.active')).toHaveCSS('background-color','rgb(42, 45, 46)');
   await page.screenshot({path:'artifacts/editor-dark.png'});await page.setViewportSize({width:720,height:800});expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(720);expect(errors).toEqual([]);
+});
+
+test('repeated diagrams have independent SVG references', async ({ page }) => {
+  const diagram = '```mermaid\nflowchart LR\n A --> B\n```\n';
+  await setDocument(page, diagram);
+  await expect(page.locator('.formula-preview svg')).toBeVisible();
+  await setDocument(page, diagram + '\n' + diagram);
+  const diagrams = page.locator('.formula-preview svg');
+  await expect(diagrams).toHaveCount(2);
+  expect(await diagrams.evaluateAll(nodes => new Set(nodes.map(node => node.id)).size)).toBe(2);
 });
 
 test('replace all consumes adjacent matches exactly once', async ({ page }) => {

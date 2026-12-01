@@ -17,16 +17,14 @@ export function sourceEditor(parent: HTMLElement, value: string, change: (text: 
 }
 let diagramSequence = 0;
 let mermaidPromise: Promise<typeof import('mermaid').default> | undefined;
-const diagramCache = new Map<string, string>();
 async function diagram(value: string) {
-  if (diagramCache.has(value)) return diagramCache.get(value)!;
   mermaidPromise ??= import('mermaid').then(m => { m.default.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral', suppressErrorRendering: true }); return m.default; });
   const mermaid = await mermaidPromise;
   const { svg } = await mermaid.render(`diagram-${++diagramSequence}`, value);
-  diagramCache.set(value, svg); if (diagramCache.size > 100) diagramCache.delete(diagramCache.keys().next().value!);
+  // Each SVG references its own element IDs, even when two diagrams have identical source.
   return svg;
 }
-export interface ViewActions { source(pos: number): void; image(pos: number): void; history(redo: boolean): void; copy(text: string): void; resolve(path: string, element: HTMLImageElement): void; error(message: string): void }
+export interface ViewActions { image(pos: number): void; history(redo: boolean): void; copy(text: string): void; resolve(path: string, element: HTMLImageElement): void }
 export class FormulaView implements NodeView {
   dom: HTMLElement;
   private preview: HTMLElement;

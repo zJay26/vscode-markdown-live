@@ -1,7 +1,5 @@
 import * as vscode from 'vscode';
 import * as assert from 'node:assert/strict';
-import { writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 
 export async function run() {
   const report: {name:string;passed:boolean;error?:string}[]=[];
@@ -55,6 +53,25 @@ export async function run() {
     await provider.handleMessage(session,panel,{type:'image',id:'image',name:'截图.png',bytes});const response=messages.at(-1);assert.equal(response.type,'image');assert.ok(response.path?.startsWith('assets/宿主验证/'));assert.deepEqual(Array.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(folder,response.path))),bytes);
   });
   await check('image failures do not change the document',async()=>{const before=doc.getText();await provider.handleMessage(session,panel,{type:'image',id:'bad',name:'bad.png',bytes:[]});assert.ok(messages.at(-1).error);assert.equal(doc.getText(),before);});
+  await check('imported paths with percent and fragment characters resolve to the file on disk', async () => {
+    const special = vscode.Uri.joinPath(folder, 'figure #50%.md');
+    await vscode.workspace.fs.writeFile(special, new Uint8Array());
+    const imageSession = { ...session, document: await vscode.workspace.openTextDocument(special) };
+    const viewer = { webview: { ...panel.webview, asWebviewUri: (uri: vscode.Uri) => uri } };
+    await provider.handleMessage(imageSession, viewer, { type: 'image', id: 'special', name: 'plot.png', bytes: [1, 2, 3] });
+    const path = messages.at(-1).path;
+    assert.ok(path.includes('%23') && path.includes('%25'));
+    await provider.handleMessage(imageSession, viewer, { type: 'resolveImages', paths: [path, 'unsupported:example'] });
+    const { urls } = messages.at(-1);
+    assert.deepEqual(Array.from(await vscode.workspace.fs.readFile(vscode.Uri.parse(urls[path]))), [1, 2, 3]);
+    assert.equal(urls['unsupported:example'], '');
+  });
+  await check('untitled image import requests a saved document before writing anything', async () => {
+    const untitled = await vscode.workspace.openTextDocument({ language: 'markdown', content: 'draft' });
+    await provider.handleMessage({ ...session, document: untitled }, panel, { type: 'image', id: 'untitled', name: 'plot.png', bytes: [1] });
+    assert.match(messages.at(-1).error, /先保存文档/);
+    assert.equal(untitled.getText(), 'draft');
+  });
   await check('custom editor opens without changing file',async()=>{
     const before=doc.getText();await vscode.commands.executeCommand('vscode.openWith',uri,'markdownLive.editor');
     await new Promise(resolve=>setTimeout(resolve,2000));assert.equal(doc.getText(),before);assert.equal(doc.isDirty,false);
