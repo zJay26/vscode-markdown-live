@@ -27,6 +27,42 @@ describe('lossless Markdown storage', () => {
     expect(result).toContain('x+y'); expect(result).toContain('[paper]: https://example.org "论文"'); expect(result).toContain('<!-- 不可丢失的注释 -->'); expect(parse(result).children!.some(n=>n.type==='footnoteDefinition')).toBe(true);
   });
   it('preserves CRLF in a changed paragraph',()=>{ const {source,state}=model('first\r\n\r\nsecond\r\n'); expect(source.serialize(toAst(state.tr.insertText('!',6).doc))).toBe('first!\r\n\r\nsecond\r\n'); });
+  it('edits BOM-prefixed Markdown at the original offsets, including later blocks', () => {
+    const text = '\uFEFF# head\r\n\r\nnext\r\n', { source, state } = model(text);
+    const tr = state.tr.insertText('!', 5).insertText('?', 12);
+    expect(source.serialize(toAst(tr.doc))).toBe('\uFEFF# head!\r\n\r\nnext?\r\n');
+  });
+  it('keeps a soft CRLF inside an edited paragraph', () => {
+    const { source, state } = model('first\r\nsecond\r\n');
+    expect(source.serialize(toAst(state.tr.insertText('!', 6).doc))).toBe('first!\r\nsecond\r\n');
+  });
+  it('retains quote prefixes and entities on the unedited side of a text change', () => {
+    const input = '> first\n> second &amp; last\n';
+    const { source, state } = model(input);
+    expect(source.serialize(toAst(state.tr.insertText('!', 7).doc))).toBe(input.replace('first', 'first!'));
+  });
+  for (const [input, value] of [
+    ['ordinary\n', '~~literal~~ $price$ &amp;'],
+    ['| title |\n| --- |\n| ordinary |\n', 'two|parts'],
+    ['[A `ordinary`](destination)\n', 'code'],
+  ]) it(`round-trips edited inline content in ${input.trim()}`, () => {
+    const { source, state } = model(input);
+    let pos = -1;
+    state.doc.descendants((node, offset) => { if (node.text === 'ordinary') pos = offset; });
+    const original = state.doc.nodeAt(pos)!;
+    const edited = state.tr.replaceWith(pos, pos + original.nodeSize, schema.text(value, original.marks)).doc;
+    const reopened = model(source.serialize(toAst(edited))).doc;
+    expect(reopened.textContent).toBe(edited.textContent);
+    expect(reopened.toString()).toBe(edited.toString());
+  });
+  it('reports source ranges even for a new empty paragraph between existing blocks', () => {
+    const { source, state } = model('first\n\nlast\n');
+    const doc = state.tr.insert(state.doc.firstChild!.nodeSize, schema.nodes.paragraph.create()).doc;
+    const ranges: { from: number; to: number }[] = [];
+    const text = source.serialize(toAst(doc), ranges);
+    expect(ranges.map(r => text.slice(r.from, r.to))).toEqual(['first', '', 'last']);
+    expect(text.slice(0, ranges[1].from) + 'middle' + text.slice(ranges[1].to)).toBe('first\n\nmiddle\n\nlast\n');
+  });
   it('new structures remain parseable and retain surrounding raw blocks',()=>{const {source,state}=model('<!-- keep -->\n\ntext\n\n[ref]: /x\n');const tr=state.tr.insert(state.doc.content.size,schema.nodes.heading.create({level:2},schema.text('new')));const out=source.serialize(toAst(tr.doc));expect(out).toContain('<!-- keep -->');expect(out).toContain('[ref]: /x');expect(out).toContain('## new');});
   it('inserting a list item preserves existing markers without splitting the list',()=>{
     const {source,state}=model('*   first\n*   second\n');const list=state.doc.firstChild!;
@@ -37,6 +73,10 @@ describe('lossless Markdown storage', () => {
 });
 describe('transaction protocol',()=>{
   it('minimal patch handles Unicode and CRLF',()=>{for(const [a,b] of [['a😀b','a😺b'],['a\r\nb','a\r\n猫b'],['','中文'],['abc','']])expect(applyEdits(a,minimalEdit(a,b))).toBe(b);});
+  it('keeps both halves of a line ending addressable by VS Code positions', () => {
+    expect(minimalEdit('a\r\nb', 'a\nb')).toEqual([{ from: 1, to: 3, text: '\n' }]);
+    expect(minimalEdit('a\nb', 'a\r\nb')).toEqual([{ from: 1, to: 2, text: '\r\n' }]);
+  });
   it('rejects malformed and overlapping edits',()=>{expect(()=>applyEdits('abcd',[{from:0,to:3,text:''},{from:2,to:4,text:''}])).toThrow();expect(()=>applyEdits('abc',[{from:0,to:9,text:''}])).toThrow();});
   it('rebases disjoint remote edits',()=>{expect(rebaseEdits([{from:6,to:11,text:'world'}],[{from:0,to:5,text:'Hello!'}])).toEqual([{from:7,to:12,text:'world'}]);});
   it('detects overlapping changes and coincident insertions',()=>{expect(rebaseEdits([{from:2,to:4,text:'x'}],[{from:3,to:5,text:'y'}])).toBeNull();expect(rebaseEdits([{from:2,to:2,text:'x'}],[{from:2,to:2,text:'y'}])).toBeNull();});

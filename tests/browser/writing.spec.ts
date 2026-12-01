@@ -135,12 +135,15 @@ test('360px layout, find controls and outline navigation remain usable', async (
 async function delayedHost(page: Page, draft?: string) {
   await page.addInitScript(({ draft }) => {
     const initial = { draft: draft ?? 'first\n', base: 'first\n', version: 1, ui: { outline: false, focus: false } };
-    (window as any).savedViewState = initial;
+    (window as any).savedViewState = JSON.parse(sessionStorage.getItem('host-test-state') ?? 'null') ?? initial;
+    (window as any).hostRequests = [];
     window.acquireVsCodeApi = () => ({
       getState: () => (window as any).savedViewState,
-      setState: value => { (window as any).savedViewState = structuredClone(value); },
+      setState: value => { (window as any).savedViewState = structuredClone(value); sessionStorage.setItem('host-test-state', JSON.stringify(value)); },
       postMessage: message => {
-        if (message.type === 'ready') queueMicrotask(() => window.postMessage({ type: 'document', text: 'first\n', version: 1, dirty: false, name: 'draft.md', settings: { fontSize: 16, lineHeight: 1.7, contentWidth: 900, assetsDirectory: 'assets' } }, '*'));
+        if (message.type === 'recover') (window as any).lastRecovery = message;
+        (window as any).hostRequests.push(message);
+        if (message.type === 'ready') queueMicrotask(() => window.postMessage({ type: 'document', text: sessionStorage.getItem('host-test-file') ?? 'first\n', version: 1, dirty: false, name: 'draft.md', settings: { fontSize: 16, lineHeight: 1.7, contentWidth: 900, assetsDirectory: 'assets' } }, '*'));
         // Deliberately leave edit requests pending to exercise reload recovery.
       },
     });
@@ -163,4 +166,70 @@ test('an unsynced empty draft is offered for recovery', async ({ page }) => {
   await expect(page.locator('#conflict')).toBeVisible();
   await expect(page.locator('#conflict-reason')).toContainText('重载前未同步');
   expect(await page.evaluate(() => (window as any).savedViewState.draft)).toBe('');
+});
+
+test('recovers a local revert when the host applied the earlier in-flight edit', async ({ page }) => {
+  await delayedHost(page);
+  await page.locator('.markdown-content p').click(); await page.keyboard.press('End');
+  await page.keyboard.insertText('X'); await page.keyboard.press('Backspace');
+  await expect.poll(() => currentText(page)).toBe('first\n');
+  await page.evaluate(() => sessionStorage.setItem('host-test-file', 'firstX\n'));
+  await page.reload();
+  await expect(page.locator('#conflict')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).savedViewState.draft)).toBe('first\n');
+});
+
+test('sends queued history and save requests in order after the edit acknowledgement', async ({ page }) => {
+  await delayedHost(page);
+  await page.locator('.markdown-content p').click(); await page.keyboard.press('End');
+  await page.keyboard.insertText('X');
+  for (const key of ['Control+z', 'Control+z', 'Control+Shift+z', 'Control+s']) await page.keyboard.press(key);
+  await page.evaluate(() => {
+    const edit = (window as any).hostRequests.find((m: any) => m.type === 'edit');
+    window.postMessage({ type: 'ack', id: edit.id, version: 2, text: 'firstX\n', dirty: true }, '*');
+  });
+  await expect.poll(() => page.evaluate(() => (window as any).hostRequests.map((m: any) => m.type))).toEqual(['ready','edit','undo','undo','redo','save']);
+});
+
+test('editing source in a new empty paragraph keeps both neighbors', async ({ page }) => {
+  await setDocument(page, 'first\r\n\r\nlast\r\n');
+  await page.locator('.markdown-content p').first().click();
+  await page.keyboard.press('End'); await page.keyboard.press('Enter');
+  await page.keyboard.press('Control+Shift+m');
+  const code = page.locator('.source-panel .cm-content');
+  await expect(code).toHaveText('');
+  await code.click(); await page.keyboard.insertText('middle\ncontinued'); await page.keyboard.press('Escape');
+  await expect.poll(() => currentText(page)).toBe('first\r\n\r\nmiddle\r\ncontinued\r\n\r\nlast\r\n');
+});
+
+test('creates links at a caret and edits the full label across formatted spans', async ({ page }) => {
+  await setDocument(page, 'prefix\n');
+  await page.locator('.markdown-content p').click(); await page.keyboard.press('End'); await page.keyboard.press('Control+k');
+  await page.getByLabel('显示文字').fill('link'); await page.getByLabel('链接地址', { exact: false }).fill('/first');
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(page.locator('.markdown-content a')).toHaveAttribute('href', '/first');
+  await setDocument(page, 'prefix [one **two** three](/old) suffix\n');
+  await page.locator('.markdown-content a strong').click(); await page.keyboard.press('Control+k');
+  await expect(page.getByLabel('显示文字')).toHaveValue('one two three');
+  await page.getByLabel('链接地址', { exact: false }).fill('/new');
+  await page.getByRole('button', { name: '确定', exact: true }).click();
+  await expect.poll(() => currentText(page)).toBe('prefix [one **two** three](/new) suffix\n');
+  await page.locator('.markdown-content a strong').click(); await page.keyboard.press('Control+k');
+  await page.getByLabel('显示文字').fill('renamed'); await page.getByRole('button', { name: '确定', exact: true }).click();
+  await expect(page.locator('.markdown-content a')).toHaveText('renamed');
+});
+
+test('adopting the file waits for successful recovery and keeps the draft on failure', async ({ page }) => {
+  await delayedHost(page, 'unsynced draft');
+  await page.getByRole('button', { name: '采用文件版本' }).click();
+  const recovery = await page.evaluate(() => (window as any).lastRecovery);
+  expect(recovery.text).toBe('unsynced draft');
+  await page.evaluate(id => window.postMessage({ type: 'recovered', id, error: '无法打开草稿' }, '*'), recovery.id);
+  await expect(page.locator('#notice')).toHaveText('无法打开草稿');
+  await expect(page.locator('#conflict')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).savedViewState.draft)).toBe('unsynced draft');
+  await page.getByRole('button', { name: '采用文件版本' }).click();
+  await page.evaluate(() => window.postMessage({ type: 'recovered', id: (window as any).lastRecovery.id }, '*'));
+  await expect(page.locator('#conflict')).toBeHidden();
+  expect(await page.evaluate(() => (window as any).savedViewState.draft)).toBeUndefined();
 });

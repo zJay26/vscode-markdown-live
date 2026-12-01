@@ -2,13 +2,13 @@
   "name": "markdown-live-zjay",
   "displayName": "Markdown Live by zJay",
   "description": "直接在渲染后的 Markdown 中编辑，支持局部源码、公式、图表和脚注。",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "publisher": "zJay",
   "author": {
     "name": "zJay",
     "url": "https://github.com/zJay26"
   },
-  "icon": "media/markdown-live-icon.png",
+  "icon": "dist/webview/assets/markdown-live-icon.png",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -58,7 +58,7 @@
       {
         "command": "markdownLive.open",
         "title": "Markdown Live: 打开可视化编辑",
-        "icon": "media/markdown-live-icon.png"
+        "icon": "dist/webview/assets/markdown-live-icon.png"
       },
       {
         "command": "markdownLive.source",
@@ -131,11 +131,11 @@
     "package": "npm run build && node scripts/package.mjs"
   },
   "dependencies": {
-    "@milkdown/kit": "^7.17.1",
     "@codemirror/commands": "^6.8.1",
     "@codemirror/lang-markdown": "^6.3.3",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.36.8",
+    "@milkdown/kit": "^7.17.1",
     "katex": "^0.16.22",
     "mermaid": "^11.6.0",
     "prosemirror-tables": "^1.7.1",
@@ -147,15 +147,21 @@
     "unified": "^11.0.5"
   },
   "devDependencies": {
+    "@codemirror/language": "^6.12.4",
+    "@lezer/highlight": "^1.2.4",
     "@playwright/test": "^1.52.0",
     "@types/katex": "^0.16.7",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^22.15.0",
     "@types/vscode": "1.96.0",
     "@vscode/test-electron": "^2.5.2",
     "@vscode/vsce": "^3.4.2",
     "esbuild": "^0.25.4",
+    "mdast-util-from-markdown": "^2.0.3",
+    "mdast-util-to-markdown": "^2.1.2",
+    "micromark-util-types": "^2.0.2",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
-    "vitest": "^3.1.3"
+    "vitest": "^4.1.12"
   }
 }

@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const root = process.cwd();
 const raw = path.join(root, 'artifacts/demos');
-const output = path.join(root, 'docs/demo');
+const output = path.resolve(process.env.DEMO_OUTPUT || 'artifacts/demos/legacy-clips');
 const ffmpeg = process.env.FFMPEG_PATH || 'ffmpeg';
 const ffprobe = process.env.FFPROBE_PATH || (process.env.FFMPEG_PATH ? path.join(path.dirname(ffmpeg), process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe') : 'ffprobe');
 const frame = (name, duration, caption) => ({ file: `v3/${name}.jpg`, duration, caption });
