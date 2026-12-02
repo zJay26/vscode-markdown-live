@@ -39,7 +39,7 @@ npm run package
 
 ## 自动化与验证边界
 
-GitHub Actions 在 Linux / Node.js 22 中运行依赖安装、类型检查、核心测试和生产构建。浏览器交互、Windows / Remote WSL 宿主及安装包验证需要相应环境，CI 成功不替代这些检查。
+GitHub Actions 在 Linux 上并行运行三项检查，分别覆盖类型检查、核心测试与构建，Chromium 浏览器交互，以及 VS Code 1.96.3 中的 VSIX 安装与界面回归。Windows、Remote WSL 和实体中文输入法需要单独验证。
 
 修改提交前请参考[贡献指南](../CONTRIBUTING.md)。独立浏览器预览和截图不会证明 VS Code 文件保存或 Remote WSL 行为。
 

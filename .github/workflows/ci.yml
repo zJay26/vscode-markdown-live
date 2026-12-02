@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the verified VSIX for the selected version tag
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,3 +35,89 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  browser:
+    name: Linux Chromium regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Run browser tests with the locked Playwright Chromium
+        run: |
+          export MARKDOWN_LIVE_BROWSER_EXECUTABLE="$(node -p "require('@playwright/test').chromium.executablePath()")"
+          npm run test:e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: browser-diagnostics
+          path: |
+            artifacts/
+            test-results/
+
+  installed-ui:
+    name: Linux installed VSIX regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run package
+      - name: Install the VSIX into an isolated VS Code 1.96.3 profile
+        run: |
+          curl -fsSL --retry 3 https://update.code.visualstudio.com/1.96.3/linux-x64/stable -o "$RUNNER_TEMP/vscode.tar.gz"
+          tar -xzf "$RUNNER_TEMP/vscode.tar.gz" -C "$RUNNER_TEMP"
+          code_dir="$RUNNER_TEMP/VSCode-linux-x64"
+          package_name=$(node -p "require('./package.json').name + '-' + require('./package.json').version")
+          extensions="$RUNNER_TEMP/installed-extensions"
+          "$code_dir/bin/code" --user-data-dir "$RUNNER_TEMP/install-profile" --extensions-dir "$extensions" --install-extension "artifacts/$package_name.vsix"
+          extension_id=$(node -p "require('./package.json').publisher.toLowerCase()")
+          echo "INSTALLED_EXTENSION_PATH=$extensions/$extension_id.$package_name" >> "$GITHUB_ENV"
+          echo "VSCODE_EXECUTABLE=$code_dir/code" >> "$GITHUB_ENV"
+      - name: Exercise the installed extension
+        run: xvfb-run -a node scripts/installed-ui-test.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: installed-ui-diagnostics
+          path: |
+            artifacts/*.png
+            artifacts/*.json
+            artifacts/*.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tested-vsix
+          path: artifacts/*.vsix
+          if-no-files-found: error
+
+  release:
+    name: Publish tested VSIX
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && startsWith(github.ref, 'refs/tags/v')
+    needs: [check, browser, installed-ui]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: tested-vsix
+      - name: Publish GitHub Release with checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          vsix="markdown-live-zjay-${GITHUB_REF_NAME#v}.vsix"
+          sha256sum "$vsix" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" "$vsix" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag --notes-from-tag --title "Markdown Live $GITHUB_REF_NAME"

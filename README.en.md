@@ -102,7 +102,7 @@ npm ci
 npm run dev
 ```
 
-The standalone browser preview uses browser storage and does not write workspace files. See the [development guide (中文)](docs/development.md) for builds, tests and VSIX packaging. GitHub Actions runs type checks, core tests and a production build; it does not replace browser or extension-host validation.
+The standalone browser preview uses browser storage and does not write workspace files. See the [development guide (中文)](docs/development.md) for builds, tests and VSIX packaging. Linux CI runs the base checks, Chromium tests and installed VSIX UI tests in parallel.
 
 **TypeScript · VS Code Custom Editor · Milkdown / ProseMirror · CodeMirror 6 · KaTeX · Mermaid**
 
