@@ -31,6 +31,10 @@
 6. 在 [Publisher 管理页](https://marketplace.visualstudio.com/manage/publishers/zjay) 对现有扩展选择 **Update** 并上传该 VSIX；如已配置发布凭据，也可使用 `vsce publish --packagePath <该文件>`。沿用现有登录方式；不要把令牌写入仓库或聊天。
 7. 等待 Marketplace 校验完成，核对 [公开页面](https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay) 的版本、名称、图标和介绍图片，并在隔离配置中从商店安装验证。上传成功或 Verifying 不等于已经公开发布。
 
+## 发布 GitHub Release
+
+在发布提交上创建带发布说明的注释标签并推送，例如 `v0.2.10`。运行 `gh workflow run ci.yml --ref v0.2.10 -f publish_release=true`，将标签替换为本次版本。三项检查通过后，发布任务会将经过界面验证的 VSIX 和 SHA-256 校验文件附到 GitHub Release，标签说明用作发布正文。
+
 ## 本地如何更新
 
 首次从旧本地扩展迁移时，安装 `zJay.markdown-live-zjay`，再卸载 `markdown-live-local.markdown-live`，避免相同命令出现两份。Windows 与 Remote WSL 各自有扩展安装位置，需要分别迁移。命令 ID 和 `markdownLive.*` 设置键保留，原有文档仍是普通 Markdown。
