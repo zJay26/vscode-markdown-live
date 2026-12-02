@@ -33,7 +33,7 @@
 
 ## 发布 GitHub Release
 
-在发布提交上创建带发布说明的注释标签并推送，例如 `v0.2.10`。运行 `gh workflow run ci.yml --ref v0.2.10 -f publish_release=true`，将标签替换为本次版本。三项检查通过后，发布任务会将经过界面验证的 VSIX 和 SHA-256 校验文件附到 GitHub Release，标签说明用作发布正文。
+在发布提交上创建带发布说明的注释标签并推送，例如 `v0.2.10`。运行 `gh workflow run ci.yml --ref main -f release_tag=v0.2.10`，将标签替换为本次版本。三项检查通过后，发布任务会将经过界面验证的 VSIX 和 SHA-256 校验文件附到 GitHub Release，标签说明用作发布正文。
 
 ## 本地如何更新
 
