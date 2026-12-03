@@ -1,5 +1,15 @@
 # 验证记录
 
+## 0.2.11：对齐 VS Code 原生体验的 `Ctrl+F` 可见内容查找替换
+
+验证日期：2026-12-03；Windows、Node.js、Microsoft Edge。此节记录发布前源码与浏览器验证，CI、发布及安装结果单独记录。
+
+- 查找与替换统一改为仅针对 ProseMirror 渲染后的可见文本块（正文、标题、列表、表格、图注、代码块）计算匹配、渲染高亮与执行替换，排除隐藏的图片 `alt`/`src`、链接地址、Pandoc 围栏、源码块、公式与 Mermaid 源码；修复图注与链接等场景重复计数两次的问题。
+- 新增当前匹配项醒目高亮（`.search-match-current`）并直接按当前匹配元素位置滚动 `#canvas`，解决焦点在查找输入框、同一列表/表格/段落内多处匹配及内容缩放（50%–200%）时页面不跟随滚动的问题。
+- 查找栏改为工作区右上角悬浮样式，支持选区自动带入、可折叠替换行、`Enter` / `Shift+Enter` / `F3` / `Shift+F3` / `Alt+C` / `Alt+W` / `Esc` 等 VS Code 习惯交互与中文输入法组合输入等待；修复局部文本补丁对段落内已有无害下划线（如 `cat_`）过度转义的问题。
+- 发布前完整通过 `npm run typecheck`、54 项 Vitest 核心测试（新增 4 项可见文档查找与无害下划线补丁测试）、51 项 Playwright 浏览器回归（独立端口 4228，新增 5 项 `tests/browser/find.spec.ts` 回归并目视检查 360px 窄屏查找栏截图）及 `npm run build` 生产构建。2,000 行现有性能用例：打开 562 ms，输入 P95 约 14.8 ms，原始数据见 `artifacts/performance.json`。
+- 版本更新为 0.2.11，扩展身份 `zJay.markdown-live-zjay`、命令 ID 与用户设置保持不变；本次本地未重新执行 Windows 宿主协议与实体中文输入法人工验收，Linux CI（含 Chromium 浏览器与 VS Code 1.96.3 隔离安装界面回归）、最终 VSIX 校验和与 Marketplace 状态记录于本地 `artifacts/marketplace/verification-0.2.11.json`。
+
 ## 0.2.9 编辑与保存回归
 
 2026-12-01，在 Linux、Node.js 22 和 VS Code 1.96.3 上验证了本轮修复。50 项核心测试、46 项 Chromium 浏览器测试、11 项宿主检查和 13 项隔离安装界面检查通过。2,000 行样本打开耗时 609 ms，20 次输入到下一帧的 P95 为 17.8 ms。本轮验证范围未覆盖 Windows、Remote WSL 和实体中文输入法候选词操作。

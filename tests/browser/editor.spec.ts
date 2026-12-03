@@ -22,7 +22,7 @@ test('headings, slash insertion, outline, and find replacement',async({page})=>{
   await setDocument(page,'hello\n'); await page.locator('.markdown-content p').click(); await page.keyboard.press('Home'); await page.keyboard.type('# ');
   await expect(page.locator('.markdown-content h1')).toHaveText('hello');
   await page.getByRole('button',{name:'大纲',exact:true}).click(); await expect(page.locator('#headings')).toContainText('hello');
-  await page.getByRole('button',{name:'查找',exact:true}).click(); await page.getByRole('textbox',{name:'查找全文'}).fill('hello'); await page.getByRole('textbox',{name:'替换为',exact:true}).fill('你好'); await page.getByRole('button',{name:'全部替换',exact:true}).click();
+  await page.getByRole('button',{name:'查找',exact:true}).click(); await page.getByRole('button',{name:'切换替换',exact:true}).click(); await page.getByRole('textbox',{name:'查找全文'}).fill('hello'); await page.getByRole('textbox',{name:'替换为',exact:true}).fill('你好'); await page.getByRole('button',{name:'全部替换',exact:true}).click();
   await expect.poll(()=>text(page)).toBe('# 你好\n');
 });
 test('formula editor previews invalid and valid input without losing surrounding text',async({page})=>{
@@ -93,6 +93,7 @@ test('repeated diagrams have independent SVG references', async ({ page }) => {
 test('replace all consumes adjacent matches exactly once', async ({ page }) => {
   await setDocument(page, 'aaaaaa\n');
   await page.getByRole('button', { name: '查找', exact: true }).click();
+  await page.getByRole('button', { name: '切换替换', exact: true }).click();
   await page.getByRole('textbox', { name: '查找全文' }).fill('aa');
   await page.getByRole('textbox', { name: '替换为', exact: true }).fill('x');
   await page.getByRole('button', { name: '全部替换', exact: true }).click();
@@ -102,6 +103,7 @@ test('replace all consumes adjacent matches exactly once', async ({ page }) => {
 test('case insensitive replacement keeps Unicode source offsets', async ({ page }) => {
   await setDocument(page, 'İ x x\n');
   await page.getByRole('button', { name: '查找', exact: true }).click();
+  await page.getByRole('button', { name: '切换替换', exact: true }).click();
   await page.getByRole('textbox', { name: '查找全文' }).fill('x');
   await page.getByRole('textbox', { name: '替换为', exact: true }).fill('Y');
   await page.getByRole('button', { name: '全部替换', exact: true }).click();

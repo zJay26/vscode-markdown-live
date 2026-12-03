@@ -28,13 +28,14 @@ test('case and whole word controls refresh counts and replacement targets', asyn
   await setDocument(page, 'cat Cat scatter cat_ cat\n');
   await page.getByRole('button', { name: '查找', exact: true }).click();
   await page.getByRole('textbox', { name: '查找全文' }).fill('cat');
-  await expect(page.locator('#match-count')).toHaveText('5 处');
+  await expect(page.locator('#match-count')).toHaveText('1 / 5');
   await page.getByRole('button', { name: '全字匹配', exact: true }).click();
-  await expect(page.locator('#match-count')).toHaveText('3 处');
+  await expect(page.locator('#match-count')).toHaveText('1 / 3');
   await page.getByRole('button', { name: '区分大小写', exact: true }).click();
-  await expect(page.locator('#match-count')).toHaveText('2 处');
+  await expect(page.locator('#match-count')).toHaveText('1 / 2');
   await page.getByRole('button', { name: '上一个匹配', exact: true }).click();
   await expect(page.locator('#match-count')).toHaveText('2 / 2');
+  await page.getByRole('button', { name: '切换替换', exact: true }).click();
   await page.getByRole('textbox', { name: '替换为', exact: true }).fill('dog');
   await page.getByRole('button', { name: '全部替换', exact: true }).click();
   expect(await currentText(page)).toBe('dog Cat scatter cat_ dog\n');
@@ -46,7 +47,7 @@ test('match count stays current when the document changes', async ({ page }) => 
   await page.getByRole('button', { name: '查找', exact: true }).click();
   await page.getByRole('textbox', { name: '查找全文' }).fill('same');
   await page.locator('.markdown-content p').click(); await page.keyboard.press('End'); await page.keyboard.insertText(' same');
-  await expect(page.locator('#match-count')).toHaveText('2 处');
+  await expect(page.locator('#match-count')).toHaveText('1 / 2');
   await page.keyboard.press('Escape'); await expect(page.locator('#find-bar')).toBeHidden();
 });
 
@@ -127,7 +128,7 @@ test('360px layout, find controls and outline navigation remain usable', async (
   await expect(page.locator('#outline')).toBeHidden();
   await page.getByRole('button', { name: '查找', exact: true }).click();
   await page.getByRole('textbox', { name: '查找全文' }).fill('text');
-  await expect(page.locator('#match-count')).toHaveText('1 处');
+  await expect(page.locator('#match-count')).toHaveText('1 / 1');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   await page.screenshot({ path: 'artifacts/editor-narrow.png' });
 });

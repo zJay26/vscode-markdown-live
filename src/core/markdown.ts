@@ -85,7 +85,7 @@ export class SourceDocument {
           else if (raw.endsWith(before.value.slice(edit.from))) start = raw.length - (before.value.length - edit.from);
           if (start >= 0) {
             if (!(onlyText && raw === before.value && plainWords.test(raw) && plainWords.test(after.value))) check.syntax = true;
-            let insert = edit.text.replace(/([\\`*_\[\]<>])/g, '\\$1').replace(/\r\n|\r|\n/g, this.eol);
+            let insert = edit.text.replace(/([\\`*_\[\]<>])/g, (_, ch) => ch === '_' && raw.includes('_') ? ch : `\\${ch}`).replace(/\r\n|\r|\n/g, this.eol);
             if (inTable) insert = insert.replace(/\|/g, '\\|');
             return raw.slice(0, start) + insert + raw.slice(start + edit.to - edit.from);
           }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { searchText, replaceMatches } from '../src/core/search';
+import { searchText, searchDocument, pickMatchIndex, replaceMatches } from '../src/core/search';
 import { documentInfo, textMetrics } from '../src/core/document-info';
 import { SourceDocument } from '../src/core/markdown';
 import { fromSource } from '../src/core/schema';
@@ -32,6 +32,68 @@ describe('source search and replacement', () => {
   it('accepts empty queries and deletions', () => {
     expect(searchText('abc', '', insensitive)).toEqual([]);
     expect(replaceMatches('abc abc', searchText('abc abc', 'abc', insensitive), '')).toBe(' ');
+  });
+});
+
+describe('rendered document search', () => {
+  it('searches only visible rendered text and excludes hidden Markdown syntax', () => {
+    const md = [
+      '---',
+      'title: 图注',
+      '---',
+      '',
+      '::: {custom-style="Figure"}',
+      '![图 34 | 示例图注](assets/图34-示例图注.png)',
+      ':::',
+      '',
+      '::: {custom-style="Caption"}',
+      '图 34 | 示例图注',
+      ':::',
+      '',
+      '查看 [示例图注](#示例图注 "示例图注") 与 $x_{\\text{示例图注}}$。',
+      '',
+      '<!-- 示例图注 -->',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A[示例图注] --> B[结束]',
+      '```',
+      '',
+      '```ts',
+      'const label = "示例图注";',
+      '```',
+      '',
+    ].join('\n');
+    const doc = fromSource(new SourceDocument(md));
+    const captionHits = searchDocument(doc, '图 34', insensitive);
+    expect(captionHits).toHaveLength(1);
+    expect(doc.textBetween(captionHits[0].from, captionHits[0].to)).toBe('图 34');
+
+    const visibleHits = searchDocument(doc, '示例图注', insensitive);
+    expect(visibleHits).toHaveLength(3);
+    expect(visibleHits.map(m => doc.textBetween(m.from, m.to))).toEqual(['示例图注', '示例图注', '示例图注']);
+
+    expect(searchDocument(doc, 'custom-style', insensitive)).toEqual([]);
+    expect(searchDocument(doc, 'assets/', insensitive)).toEqual([]);
+    expect(searchDocument(doc, '#示例图注', insensitive)).toEqual([]);
+  });
+
+  it('preserves exact offsets around inline atoms without merging across them', () => {
+    const doc = fromSource(new SourceDocument('alpha $x$ beta ![img](a.png) alpha\n'));
+    const hits = searchDocument(doc, 'alpha', insensitive);
+    expect(hits).toHaveLength(2);
+    expect(hits.map(m => doc.textBetween(m.from, m.to))).toEqual(['alpha', 'alpha']);
+    expect(searchDocument(doc, 'alpha beta', insensitive)).toEqual([]);
+  });
+
+  it('picks nearest match and wraps around cleanly', () => {
+    const hits = [{ from: 5, to: 10 }, { from: 20, to: 25 }, { from: 40, to: 45 }];
+    expect(pickMatchIndex([], 0, true)).toBe(-1);
+    expect(pickMatchIndex(hits, 7, true)).toBe(0);
+    expect(pickMatchIndex(hits, 7, false)).toBe(1);
+    expect(pickMatchIndex(hits, 20, false)).toBe(1);
+    expect(pickMatchIndex(hits, 25, false)).toBe(2);
+    expect(pickMatchIndex(hits, 50, true)).toBe(0);
   });
 });
 

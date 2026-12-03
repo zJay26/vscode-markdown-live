@@ -11,7 +11,7 @@ import { tableEditing, goToNextCell, addRowAfter, addColumnAfter, deleteRow, del
 import type { EditorView as CMView } from '@codemirror/view';
 import { SourceDocument } from '../core/markdown';
 import { schema, fromSource, toAst } from '../core/schema';
-import { searchText, replaceMatches, type SearchOptions, type SearchMatch } from '../core/search';
+import { searchDocument, pickMatchIndex, type SearchOptions, type SearchMatch } from '../core/search';
 import { documentInfo, textMetrics } from '../core/document-info';
 import { editorShell } from './shell';
 import { minimalEdit, rebaseEdits, applyEdits, type HostMessage, type Settings } from '../shared/protocol';
@@ -43,6 +43,9 @@ const imageElements = new Map<string, Set<HTMLImageElement>>();
 const imageURLs = new Map<string, string>();
 let imageTimer: ReturnType<typeof setTimeout>;
 let currentMatch = -1;
+let findStartPos = 0;
+let searchComposing = false;
+let suppressBubble = false;
 let headingSignature = '', lastOutlineFilter = '';
 let outlineDoc: typeof view.state.doc | undefined;
 let fileDirty = false;
@@ -53,7 +56,7 @@ let activeHeading: HTMLElement | undefined;
 let scrollFrame = 0;
 let scrollSaveTimer: ReturnType<typeof setTimeout>;
 let textCache: { source: SourceDocument; doc: typeof view.state.doc; text: string; ranges: { from: number; to: number }[] } | undefined;
-let searchCache: { text: string; query: string; key: string; result: SearchMatch[] } | undefined;
+let searchCache: { doc: typeof view.state.doc; query: string; key: string; result: SearchMatch[] } | undefined;
 const searchOptions: SearchOptions = { caseSensitive: false, wholeWord: false };
 const localKey = new PluginKey('local-source');
 const findKey = new PluginKey('find');
@@ -132,7 +135,24 @@ function uniqueIds(tr: Transaction) {
 function dispatch(tr: Transaction) {
   if (conflictDraft !== undefined && tr.docChanged) return;
   if (tr.docChanged) uniqueIds(tr);
-  view.updateState(view.state.apply(tr));
+  const fromFind = !!tr.getMeta(findKey);
+  const prevActiveFrom = !fromFind && tr.docChanged && !$('find-bar').hidden && currentMatch >= 0
+    ? docMatches(view.state.doc)[currentMatch]?.from
+    : undefined;
+  const nextState = view.state.apply(tr);
+  if (!fromFind) {
+    if (tr.docChanged && !$('find-bar').hidden) {
+      const nextAll = docMatches(nextState.doc);
+      if (!nextAll.length) currentMatch = -1;
+      else if (prevActiveFrom !== undefined) currentMatch = pickMatchIndex(nextAll, tr.mapping.map(prevActiveFrom), true);
+      else currentMatch = pickMatchIndex(nextAll, nextState.selection.from, true);
+    }
+    if (tr.selectionSet || tr.docChanged) {
+      suppressBubble = false;
+      findStartPos = nextState.selection.from;
+    }
+  }
+  view.updateState(nextState);
   mapImagePositions(tr);
   if (tr.docChanged) flush();
   scheduleUI();
@@ -164,24 +184,36 @@ function readDOMSelection() {
 function markdownRule(regexp: RegExp, mark: string) {
   return new InputRule(regexp, (state, match, start, end) => state.tr.replaceWith(start, end, schema.text(match[1], [schema.marks[mark].create()])));
 }
+function docMatches(doc = view.state.doc): SearchMatch[] {
+  const query = $<HTMLInputElement>('search').value;
+  if (!query) return [];
+  const key = `${searchOptions.caseSensitive ? 1 : 0}:${searchOptions.wholeWord ? 1 : 0}`;
+  if (!searchCache || searchCache.doc !== doc || searchCache.query !== query || searchCache.key !== key) {
+    searchCache = { doc, query, key, result: searchDocument(doc, query, searchOptions) };
+  }
+  return searchCache.result;
+}
 function searchPlugin() {
   let cachedDoc: typeof view.state.doc | undefined, cachedKey = '', cached = DecorationSet.empty;
   return new Plugin({ key: findKey, props: { decorations: state => {
     const query = $<HTMLInputElement>('search').value;
-    const key = JSON.stringify([query, searchOptions, $('find-bar').hidden]);
+    const hidden = $('find-bar').hidden;
+    const active = currentMatch;
+    const key = `${hidden ? 0 : 1}:${active}:${searchOptions.caseSensitive ? 1 : 0}:${searchOptions.wholeWord ? 1 : 0}:${query}`;
     if (cachedDoc === state.doc && key === cachedKey) return cached;
     cachedDoc = state.doc; cachedKey = key;
-    if ($('find-bar').hidden || !query) return cached = DecorationSet.empty;
+    if (hidden || !query) return cached = DecorationSet.empty;
+    const all = docMatches(state.doc);
+    if (!all.length) return cached = DecorationSet.empty;
+    const maxDecos = 2000;
+    const center = active >= 0 ? Math.min(active, all.length - 1) : 0;
+    const start = all.length <= maxDecos ? 0 : Math.max(0, Math.min(all.length - maxDecos, center - (maxDecos >> 1)));
+    const end = Math.min(all.length, start + maxDecos);
     const decorations: Decoration[] = [];
-    state.doc.descendants((node, pos) => {
-      if (!node.isTextblock || decorations.length >= 2000) return;
-      const text = node.textBetween(0, node.content.size, '', '\uFFFC');
-      for (const match of searchText(text, query, searchOptions)) {
-        if (decorations.length >= 2000) break;
-        decorations.push(Decoration.inline(pos + 1 + match.from, pos + 1 + match.to, { class: 'search-match' }));
-      }
-      return false;
-    });
+    for (let i = start; i < end; i++) {
+      const m = all[i];
+      decorations.push(Decoration.inline(m.from, m.to, { class: i === active ? 'search-match search-match-current' : 'search-match' }));
+    }
     return cached = DecorationSet.create(state.doc, decorations);
   } } });
 }
@@ -193,7 +225,7 @@ function plugins() {
       'Mod-z': () => { history(false); return true; }, 'Mod-Shift-z': () => { history(true); return true; }, 'Mod-y': () => { history(true); return true; },
       'Mod-s': () => { afterSync('save'); return true; },
       'Mod-b': toggleMark(schema.marks.strong), 'Mod-i': toggleMark(schema.marks.em), 'Mod-`': toggleMark(schema.marks.code),
-      'Mod-k': () => { void editLink(); return true; }, 'Mod-f': () => { action('find'); return true; }, 'Mod-h': () => { action('find'); $<HTMLInputElement>('replacement').focus(); return true; },
+      'Mod-k': () => { void editLink(); return true; }, 'Mod-f': () => { action('find'); return true; }, 'Mod-h': () => { action('find-replace'); return true; },
       'Mod-Shift-f': () => { action('focus'); return true; }, 'Mod-Shift-o': () => { action('outline'); return true; },
       'Mod-Shift-m': () => { openSource(); return true; },
       'Enter': splitListItem(schema.nodes.list_item),
@@ -315,7 +347,12 @@ function updateDocument(text: string, selection?: number) {
     tr.setSelection(TextSelection.near(tr.doc.resolve(Math.max(0, pos))));
   }
   mapImagePositions(tr);
-  view.updateState(view.state.apply(tr)); $('canvas').scrollTop = scroll; scheduleUI();
+  const nextState = view.state.apply(tr);
+  if (!$('find-bar').hidden) {
+    const all = docMatches(nextState.doc);
+    currentMatch = all.length ? Math.min(Math.max(0, currentMatch), all.length - 1) : -1;
+  }
+  view.updateState(nextState); $('canvas').scrollTop = scroll; scheduleUI();
 }
 function setConflict(draft: string, reason: string) {
   if (local) closeSource(false);
@@ -452,9 +489,9 @@ function updateUI() {
     const pressed = selection.empty ? !!mark.isInSet(state.storedMarks ?? selection.$from.marks()) : state.doc.rangeHasMark(selection.from, selection.to, mark);
     document.querySelectorAll(`[data-action="${action}"]`).forEach(button => button.setAttribute('aria-pressed', String(pressed)));
   }
-  if (!$('find-bar').hidden) matches();
+  if (!$('find-bar').hidden) updateFindUI();
   $('table-tools').hidden = !isInTable(state) || !!local;
-  const bubble = $('bubble'); bubble.hidden = selection.empty || !!local || !view.hasFocus() || selection instanceof NodeSelection;
+  const bubble = $('bubble'); bubble.hidden = selection.empty || !!local || !view.hasFocus() || selection instanceof NodeSelection || suppressBubble;
   if (!bubble.hidden) {
     const coords = view.coordsAtPos(selection.from); bubble.style.top = `${Math.max(52, coords.top - 43)}px`; bubble.style.left = `${Math.max(12, Math.min(window.innerWidth - 250, coords.left))}px`;
   }
@@ -608,38 +645,196 @@ async function insert(id: string) {
     }
   }
 }
-function matches() {
-  const query = $<HTMLInputElement>('search').value, text = currentText(), key = JSON.stringify(searchOptions);
-  if (!searchCache || searchCache.text !== text || searchCache.query !== query || searchCache.key !== key) {
-    searchCache = { text, query, key, result: searchText(text, query, searchOptions) };
+function setReplaceOpen(open: boolean) {
+  $('replace-row').hidden = !open;
+  document.querySelector('[data-action="toggle-replace"]')!.setAttribute('aria-expanded', String(open));
+}
+function selectedQuery(): string | undefined {
+  if (!view || local || conflictDraft !== undefined) return undefined;
+  const sel = view.state.selection;
+  if (sel.empty || !(sel instanceof TextSelection) || !sel.$from.sameParent(sel.$to)) return undefined;
+  const parent = sel.$from.parent;
+  if (!parent.isTextblock || (parent.type === schema.nodes.code_block && parent.attrs.language === 'mermaid')) return undefined;
+  const text = view.state.doc.textBetween(sel.from, sel.to, '\n', '\uFFFC');
+  if (!text || text.length > 200 || text.includes('\n') || text.includes('\uFFFC')) return undefined;
+  return text;
+}
+function viewportAnchor(): number {
+  const canvas = $('canvas'), canvasRect = canvas.getBoundingClientRect();
+  try {
+    const selCoords = view.coordsAtPos(view.state.selection.from);
+    if (selCoords.bottom >= canvasRect.top && selCoords.top <= canvasRect.bottom) return view.state.selection.from;
+  } catch { /* Fall back to probing the visible viewport. */ }
+  const editorRect = $('editor').getBoundingClientRect();
+  const x = Math.max(canvasRect.left + 8, Math.min(canvasRect.right - 8, editorRect.left + Math.min(80, editorRect.width / 2)));
+  for (const offset of [72, 140, 220]) {
+    const hit = view.posAtCoords({ left: x, top: Math.min(canvasRect.bottom - 8, canvasRect.top + offset) });
+    if (hit) return hit.pos;
   }
-  const result = searchCache.result;
-  currentMatch = Math.min(currentMatch, result.length - 1);
-  $('match-count').textContent = !query ? '全文源码' : !result.length ? '无匹配' : currentMatch < 0 ? `${result.length} 处` : `${currentMatch + 1} / ${result.length}`;
-  document.querySelectorAll<HTMLButtonElement>('#find-bar [data-action="replace"], #find-bar [data-action="replace-all"], #find-bar [data-action="find-prev"], #find-bar [data-action="find-next"]').forEach(b => b.disabled = !result.length);
-  return result;
+  return view.state.selection.from;
+}
+function updateFindUI(all = docMatches()): SearchMatch[] {
+  const query = $<HTMLInputElement>('search').value;
+  if (!all.length) currentMatch = -1;
+  else if (currentMatch >= all.length) currentMatch = all.length - 1;
+  const emptyResult = !!query && !all.length;
+  const count = $('match-count');
+  count.textContent = !query ? '' : !all.length ? '无结果' : currentMatch < 0 ? `${all.length} 处` : `${currentMatch + 1} / ${all.length}`;
+  count.dataset.empty = String(emptyResult);
+  $('search-box').dataset.empty = String(emptyResult);
+  const disabled = !all.length;
+  document.querySelectorAll<HTMLButtonElement>('#find-bar [data-action="replace"], #find-bar [data-action="replace-all"], #find-bar [data-action="find-prev"], #find-bar [data-action="find-next"]').forEach(b => b.disabled = disabled);
+  return all;
+}
+function matchBoundingRect(match: SearchMatch): { top: number; bottom: number; left: number; right: number } | undefined {
+  const spans = [...view.dom.querySelectorAll<HTMLElement>('.search-match-current')];
+  if (spans.length) {
+    let top = Infinity, bottom = -Infinity, left = Infinity, right = -Infinity;
+    for (const span of spans) {
+      for (const rect of span.getClientRects()) {
+        if (!rect.width && !rect.height) continue;
+        top = Math.min(top, rect.top); bottom = Math.max(bottom, rect.bottom);
+        left = Math.min(left, rect.left); right = Math.max(right, rect.right);
+      }
+    }
+    if (top < bottom) return { top, bottom, left, right };
+  }
+  try {
+    const start = view.coordsAtPos(match.from), end = view.coordsAtPos(match.to);
+    return { top: Math.min(start.top, end.top), bottom: Math.max(start.bottom, end.bottom), left: Math.min(start.left, end.left), right: Math.max(start.right, end.right) };
+  } catch { return undefined; }
+}
+function scrollToMatch(match: SearchMatch) {
+  const rect = matchBoundingRect(match);
+  if (!rect) return;
+  const canvas = $('canvas'), canvasRect = canvas.getBoundingClientRect();
+  const findBar = $('find-bar');
+  const findRect = !findBar.hidden ? findBar.getBoundingClientRect() : null;
+  const topObstruction = findRect && findRect.bottom > canvasRect.top ? findRect.bottom - canvasRect.top : 0;
+  const tableTools = $('table-tools');
+  const bottomObstruction = !tableTools.hidden ? Math.max(0, canvasRect.bottom - tableTools.getBoundingClientRect().top) : 0;
+  const safeTop = canvasRect.top + Math.max(36, topObstruction + 20);
+  const safeBottom = canvasRect.bottom - Math.max(36, bottomObstruction + 20);
+  const matchHeight = rect.bottom - rect.top;
+  const visibleHeight = Math.max(40, (canvasRect.bottom - bottomObstruction) - (canvasRect.top + topObstruction));
+  if (rect.top < safeTop || rect.bottom > safeBottom) {
+    const desiredTop = matchHeight >= visibleHeight
+      ? canvasRect.top + topObstruction + 20
+      : canvasRect.top + topObstruction + (visibleHeight - matchHeight) / 2;
+    const maxScroll = Math.max(0, canvas.scrollHeight - canvas.clientHeight);
+    canvas.scrollTop = Math.max(0, Math.min(maxScroll, canvas.scrollTop + (rect.top - desiredTop)));
+  }
+  if (canvas.scrollWidth > canvas.clientWidth) {
+    const safeLeft = canvasRect.left + 24, safeRight = canvasRect.right - 24;
+    if (rect.left < safeLeft || rect.right > safeRight) {
+      const desiredLeft = canvasRect.left + Math.max(24, (canvasRect.width - (rect.right - rect.left)) / 2);
+      const maxLeft = Math.max(0, canvas.scrollWidth - canvas.clientWidth);
+      canvas.scrollLeft = Math.max(0, Math.min(maxLeft, canvas.scrollLeft + (rect.left - desiredLeft)));
+    }
+  }
+  updateActiveHeading();
+}
+function focusMatch(index: number, scroll = true) {
+  const all = docMatches();
+  if (!all.length) {
+    currentMatch = -1;
+    updateFindUI(all);
+    view.dispatch(view.state.tr.setMeta(findKey, true));
+    return;
+  }
+  currentMatch = ((index % all.length) + all.length) % all.length;
+  const match = all[currentMatch];
+  suppressBubble = true;
+  const savedScroll = $('canvas').scrollTop;
+  const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).setMeta(findKey, true);
+  view.dispatch(tr);
+  $('canvas').scrollTop = savedScroll;
+  updateFindUI(all);
+  if (scroll) scrollToMatch(match);
+}
+function applySearchInput() {
+  const all = docMatches();
+  if (all.length) focusMatch(pickMatchIndex(all, findStartPos, true), true);
+  else {
+    currentMatch = -1;
+    updateFindUI(all);
+    view.dispatch(view.state.tr.setMeta(findKey, true));
+  }
+}
+function openFind(withReplace: boolean) {
+  if (local) closeSource();
+  const wasHidden = $('find-bar').hidden;
+  const searchInput = $<HTMLInputElement>('search');
+  const replaceInput = $<HTMLInputElement>('replacement');
+  const fromSelection = (wasHidden || view.hasFocus()) ? selectedQuery() : undefined;
+  if (wasHidden) setReplaceOpen(withReplace);
+  else if (withReplace) setReplaceOpen(true);
+  $('find-bar').hidden = false;
+  findStartPos = fromSelection !== undefined ? view.state.selection.from : viewportAnchor();
+  if (fromSelection !== undefined) searchInput.value = fromSelection;
+  const all = docMatches();
+  if (all.length) focusMatch(pickMatchIndex(all, findStartPos, true), fromSelection === undefined);
+  else {
+    currentMatch = -1;
+    updateFindUI(all);
+    view.dispatch(view.state.tr.setMeta(findKey, true));
+  }
+  const target = withReplace && searchInput.value ? replaceInput : searchInput;
+  target.focus();
+  target.select();
 }
 function findNext(direction: number) {
   if (local) closeSource();
-  const all = matches(); if (!all.length) return;
-  currentMatch = currentMatch < 0 ? direction < 0 ? all.length - 1 : 0 : (currentMatch + direction + all.length) % all.length;
-  const offset = all[currentMatch].from;
-  const index = snapshot().ranges.findIndex(range => range.from <= offset && range.to > offset);
-  if (index >= 0) { let pos = 0; for (let i=0; i<index; i++) pos += view.state.doc.child(i).nodeSize; view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))).scrollIntoView()); }
-  matches();
+  const all = docMatches();
+  if (!all.length) { updateFindUI(all); return; }
+  const next = currentMatch < 0 ? (direction < 0 ? all.length - 1 : 0) : (currentMatch + direction + all.length) % all.length;
+  findStartPos = all[next].from;
+  focusMatch(next, true);
+}
+function replaceRange(tr: Transaction, from: number, to: number, replacement: string) {
+  if (!replacement) { tr.delete(from, to); return; }
+  const $from = tr.doc.resolve(from);
+  let marks: readonly import('@milkdown/kit/prose/model').Mark[] | undefined;
+  tr.doc.nodesBetween(from, to, node => {
+    if (!node.isText) return;
+    marks = marks === undefined ? node.marks : marks.filter(m => m.isInSet(node.marks));
+  });
+  const allowed = (marks ?? []).filter(m => $from.parent.type.allowsMarkType(m.type));
+  tr.replaceWith(from, to, schema.text(replacement, allowed));
 }
 function replace(all: boolean) {
   if (local) closeSource();
-  const points = matches(), replacement = $<HTMLInputElement>('replacement').value;
-  if (!points.length) return;
-  const targets = all ? points : [points[Math.max(0,currentMatch)]];
-  const text = replaceMatches(currentText(), targets, replacement);
-  updateDocument(text); flush();
-  if (all) { currentMatch = -1; notify(`已替换 ${targets.length} 处。`); }
-  matches();
+  const points = docMatches(), replacement = $<HTMLInputElement>('replacement').value;
+  if (!points.length) { updateFindUI(points); return; }
+  const tr = view.state.tr.setMeta(findKey, true);
+  if (all) {
+    for (let i = points.length - 1; i >= 0; i--) replaceRange(tr, points[i].from, points[i].to, replacement);
+    currentMatch = -1;
+    view.dispatch(tr);
+    notify(`已替换 ${points.length} 处。`);
+    const remaining = docMatches();
+    if (remaining.length) focusMatch(0, true);
+    else updateFindUI(remaining);
+  } else {
+    const idx = currentMatch >= 0 && currentMatch < points.length ? currentMatch : 0;
+    const target = points[idx];
+    replaceRange(tr, target.from, target.to, replacement);
+    const afterPos = target.from + replacement.length;
+    view.dispatch(tr);
+    const remaining = docMatches();
+    if (remaining.length) {
+      const next = pickMatchIndex(remaining, afterPos, false);
+      findStartPos = remaining[next].from;
+      focusMatch(next, true);
+    } else {
+      currentMatch = -1;
+      updateFindUI(remaining);
+      view.dispatch(view.state.tr.setMeta(findKey, true));
+    }
+  }
 }
 function action(id: string) {
-  if (conflictDraft !== undefined && !['outline','find','close-find','find-prev','find-next','match-case','match-word','native','focus','help','copy-markdown'].includes(id)) { notify('请先比较并处理文档冲突。'); return; }
+  if (conflictDraft !== undefined && !['outline','find','find-replace','toggle-replace','close-find','find-prev','find-next','match-case','match-word','native','focus','help','copy-markdown'].includes(id)) { notify('请先比较并处理文档冲突。'); return; }
   if (['bullet','ordered','quote'].includes(id)) { void insert(id); return; }
   if (id.startsWith('align-')) { run(alignColumn(id.slice(6))); return; }
   const commands: Record<string, import('@milkdown/kit/prose/state').Command> = { bold:toggleMark(schema.marks.strong), italic:toggleMark(schema.marks.em), strike:toggleMark(schema.marks.strike), code:toggleMark(schema.marks.code), 'row-add':addRowAfter, 'col-add':addColumnAfter, 'row-delete':deleteRow, 'col-delete':deleteColumn, 'table-delete':deleteTable };
@@ -655,8 +850,18 @@ function action(id: string) {
     case 'insert': showInsert(); break;
     case 'source': openSource(); break;
     case 'native': if (isStandalone) { notify('在 VS Code 插件中可打开对应源码；此处为浏览器预览。'); } else send({ type:'source', offset:sourceOffset() }); break;
-    case 'find': $('find-bar').hidden = false; $<HTMLInputElement>('search').focus(); $<HTMLInputElement>('search').select(); matches(); view.dispatch(view.state.tr); break;
-    case 'close-find': $('find-bar').hidden = true; view.dispatch(view.state.tr); view.focus(); break;
+    case 'find': openFind(false); break;
+    case 'find-replace': openFind(true); break;
+    case 'toggle-replace': setReplaceOpen($('replace-row').hidden); break;
+    case 'close-find': {
+      const savedScroll = $('canvas').scrollTop;
+      $('find-bar').hidden = true;
+      suppressBubble = false;
+      view.dispatch(view.state.tr.setMeta(findKey, true));
+      view.focus();
+      $('canvas').scrollTop = savedScroll;
+      break;
+    }
     case 'find-prev': findNext(-1); break;
     case 'find-next': findNext(1); break;
     case 'replace': replace(false); break;
@@ -664,7 +869,7 @@ function action(id: string) {
     case 'match-case': case 'match-word': {
       const key = id === 'match-case' ? 'caseSensitive' : 'wholeWord'; searchOptions[key] = !searchOptions[key];
       document.querySelector(`[data-action="${id}"]`)!.setAttribute('aria-pressed', String(searchOptions[key]));
-      currentMatch = -1; matches(); view.dispatch(view.state.tr); break;
+      applySearchInput(); break;
     }
     case 'link': void editLink(); break;
   }
@@ -710,8 +915,23 @@ $('block-type').addEventListener('change', () => {
   if (conflictDraft !== undefined || local) return;
   run(value === 'paragraph' ? setBlockType(schema.nodes.paragraph) : setBlockType(schema.nodes.heading, { level: +value.slice(1) }));
 });
-$('search').addEventListener('input', () => { currentMatch = -1; matches(); view.dispatch(view.state.tr); });
-$('search').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); findNext(e.shiftKey ? -1 : 1); } });
+$('search').addEventListener('compositionstart', () => { searchComposing = true; });
+$('search').addEventListener('compositionend', () => { searchComposing = false; applySearchInput(); });
+$('search').addEventListener('input', e => { if (searchComposing || (e as InputEvent).isComposing) return; applySearchInput(); });
+$('search').addEventListener('keydown', e => {
+  if (e.isComposing || searchComposing || e.keyCode === 229) return;
+  if (e.key === 'Enter') { e.preventDefault(); findNext(e.shiftKey ? -1 : 1); }
+});
+$('replacement').addEventListener('compositionstart', () => { searchComposing = true; });
+$('replacement').addEventListener('compositionend', () => { searchComposing = false; });
+$('replacement').addEventListener('keydown', e => {
+  if (e.isComposing || searchComposing || e.keyCode === 229) return;
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if ((e.ctrlKey || e.metaKey) && e.altKey) replace(true);
+    else if (!e.shiftKey) replace(false);
+  }
+});
 function recover(accept: boolean) {
   if (conflictDraft === undefined || acceptAfterRecovery) return;
   const id = `recover-${++serial}`;
@@ -721,10 +941,17 @@ function recover(accept: boolean) {
 $('recover').onclick = () => recover(false);
 $('accept-remote').onclick = () => recover(true);
 document.addEventListener('keydown', e => {
-  if (!view || e.defaultPrevented || e.isComposing || composing || document.querySelector('dialog[open]')) return;
+  if (!view || e.defaultPrevented || e.isComposing || composing || searchComposing || document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey;
-  if (mod && e.shiftKey && ['f','o'].includes(e.key.toLowerCase())) { e.preventDefault(); action(e.key.toLowerCase() === 'f' ? 'focus' : 'outline'); return; }
-  if (mod && !e.shiftKey && ['f','h'].includes(e.key.toLowerCase())) { e.preventDefault(); action('find'); if (e.key.toLowerCase() === 'h') $('replacement').focus(); return; }
+  const key = e.key.toLowerCase();
+  const matchKey = (letter: string, code: string) => key === letter || ((e.key === 'Process' || e.altKey) && e.code === code);
+  if (mod && e.shiftKey && (matchKey('f', 'KeyF') || matchKey('o', 'KeyO'))) { e.preventDefault(); action(matchKey('f', 'KeyF') ? 'focus' : 'outline'); return; }
+  if (mod && !e.shiftKey && !e.altKey && (matchKey('f', 'KeyF') || matchKey('h', 'KeyH'))) { e.preventDefault(); action(matchKey('h', 'KeyH') ? 'find-replace' : 'find'); return; }
+  if (!$('find-bar').hidden) {
+    if (e.key === 'F3') { e.preventDefault(); findNext(e.shiftKey ? -1 : 1); return; }
+    if (e.altKey && !mod && matchKey('c', 'KeyC')) { e.preventDefault(); action('match-case'); return; }
+    if (e.altKey && !mod && matchKey('w', 'KeyW')) { e.preventDefault(); action('match-word'); return; }
+  }
   if (!$('insert-menu').hidden && (e.target as HTMLElement).closest('#insert-menu') && ['ArrowDown','ArrowUp'].includes(e.key)) {
     const buttons=[...$('insert-menu').querySelectorAll('button')], index=buttons.findIndex(b=>b===document.activeElement);
     buttons[(index+(e.key==='ArrowDown'?1:-1)+buttons.length)%buttons.length]?.focus();e.preventDefault();
@@ -734,6 +961,6 @@ document.addEventListener('keydown', e => {
     else if (!$('find-bar').hidden) action('close-find');
     else if (focusMode) setFocusMode(false);
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); afterSync('save'); }
+  if (mod && matchKey('s', 'KeyS')) { e.preventDefault(); afterSync('save'); }
 });
 listen(receive); send({ type:'ready' });

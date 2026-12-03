@@ -70,6 +70,14 @@ describe('lossless Markdown storage', () => {
     const output=source.serialize(toAst(state.tr.insert(list.nodeSize-1,item).doc));
     expect(output).toContain('*   first\n*   second');const ast=parse(output);expect(ast.children).toHaveLength(1);expect(ast.children![0].children).toHaveLength(3);
   });
+  it('preserves harmless underscores when patching a text node, while still escaping real syntax', () => {
+    const { source, state } = model('cat Cat scatter cat_ cat\n');
+    const tr = state.tr.replaceWith(22, 25, schema.text('dog')).replaceWith(1, 4, schema.text('dog'));
+    expect(source.serialize(toAst(tr.doc))).toBe('dog Cat scatter cat_ dog\n');
+    const { source: s2, state: st2 } = model('plain text\n');
+    const out = s2.serialize(toAst(st2.tr.replaceWith(1, 6, schema.text('*em*')).doc));
+    expect(out).toBe('\\*em\\* text\n');
+  });
 });
 describe('transaction protocol',()=>{
   it('minimal patch handles Unicode and CRLF',()=>{for(const [a,b] of [['a😀b','a😺b'],['a\r\nb','a\r\n猫b'],['','中文'],['abc','']])expect(applyEdits(a,minimalEdit(a,b))).toBe(b);});
