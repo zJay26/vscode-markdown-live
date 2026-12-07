@@ -120,5 +120,5 @@ The standalone browser preview uses browser storage and does not write workspace
 
 <p align="center">
   <strong>Made by <a href="https://github.com/zJay26">zJay</a></strong><br />
-  Also explore <a href="https://github.com/zJay26/zMatrix">zMatrix · creator workspace</a> and <a href="https://github.com/zJay26/zClip">zClip · local video editing</a>.
+  Also explore <a href="https://github.com/zJay26/zClip">zClip · local video editing</a> and <a href="https://github.com/zJay26/codex-usage">codex-usage · Codex usage analytics</a>.
 </p>

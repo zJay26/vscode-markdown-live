@@ -1,5 +1,12 @@
 # 验证记录
 
+## 0.2.12：更新 Marketplace Overview 页脚项目链接
+
+验证日期：2026-12-07；Windows、Node.js。此节记录发布前源码检查，CI、发布及安装结果单独记录。
+
+- 将 `README.md` 与 `README.en.md` 页脚推荐项目调整为 `zClip` 与 `codex-usage`（`zClip` 在前），并按发布规范递增版本至 `0.2.12`。扩展身份 `zJay.markdown-live-zjay`、编辑器代码与功能同 `0.2.11`。
+- 发布前通过 `npm run typecheck`、54 项 Vitest 核心测试与 `npm run build` 生产构建；浏览器回归沿用 `0.2.11` 本地覆盖，并由 Linux CI 完整运行基础检查、Chromium 浏览器回归与 VS Code 1.96.3 隔离安装界面回归。最终 VSIX 校验和与 Marketplace 状态记录于本地 `artifacts/marketplace/verification-0.2.12.json`。
+
 ## 0.2.11：对齐 VS Code 原生体验的 `Ctrl+F` 可见内容查找替换
 
 验证日期：2026-12-03；Windows、Node.js、Microsoft Edge。此节记录发布前源码与浏览器验证，CI、发布及安装结果单独记录。

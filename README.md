@@ -127,5 +127,5 @@ npm run dev
 
 <p align="center">
   <strong>Made by <a href="https://github.com/zJay26">zJay</a></strong><br />
-  也可以看看 <a href="https://github.com/zJay26/zMatrix">zMatrix · 内容工作台</a> 与 <a href="https://github.com/zJay26/zClip">zClip · 本地视频剪辑</a>。
+  也可以看看 <a href="https://github.com/zJay26/zClip">zClip · 本地视频剪辑</a> 与 <a href="https://github.com/zJay26/codex-usage">codex-usage · Codex 用量分析</a>。
 </p>
