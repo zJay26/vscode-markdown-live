@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.2.13
+
+- 将统一品牌图标 `media/markdown-live-icon.png` 由 1254 × 1254 高质量等比缩放为 512 × 512，满足 VS Code Marketplace 图标最大 1024 × 1024 像素限制，同时减小安装包体积。编辑器功能与 0.2.11 / 0.2.12 一致。
+
 ## 0.2.12
 
 - 更新中英文 README（Marketplace Overview）页脚相关项目链接为 `zClip` 与 `codex-usage`（`zClip` 在前）。编辑器功能与 0.2.11 一致。

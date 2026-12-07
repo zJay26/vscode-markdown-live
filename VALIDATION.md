@@ -1,5 +1,12 @@
 # 验证记录
 
+## 0.2.13：适配 Marketplace 图标尺寸限制（512 × 512）
+
+验证日期：2026-12-07；Windows、Node.js。此节记录发布前源码检查，CI、发布及安装结果单独记录。
+
+- 将 `media/markdown-live-icon.png` 从原 1254 × 1254 高质量等比缩放至 512 × 512 无损 PNG（239731 字节，SHA-256 `ed914b108fc51dd00508954cadb4459c17304dac659d831bee6af177dfdbcf12`），已目视核对缩放后图标清晰度与色彩，满足 VS Code Marketplace 最大 1024 × 1024 像素的上传要求。
+- 发布前通过 `npm run typecheck`、54 项 Vitest 核心测试与 `npm run build` 生产构建，并由 Linux CI 完整运行基础检查、Chromium 浏览器回归与 VS Code 1.96.3 隔离安装界面回归。最终 VSIX 校验和与 Marketplace 状态记录于本地 `artifacts/marketplace/verification-0.2.13.json`。
+
 ## 0.2.12：更新 Marketplace Overview 页脚项目链接
 
 验证日期：2026-12-07；Windows、Node.js。此节记录发布前源码检查，CI、发布及安装结果单独记录。
