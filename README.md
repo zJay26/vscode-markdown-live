@@ -13,6 +13,7 @@
 
 <p align="center">
   <a href="https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay"><img src="https://img.shields.io/badge/Marketplace-install-2767df?style=flat-square" alt="从 Marketplace 安装" /></a>
+  <a href="https://github.com/zJay26/vscode-markdown-live/releases"><img src="https://img.shields.io/github/downloads/zJay26/vscode-markdown-live/total?style=flat-square&amp;label=%E4%B8%8B%E8%BD%BD" alt="累计下载量" /></a>
   <a href="https://github.com/zJay26/vscode-markdown-live/actions/workflows/ci.yml"><img src="https://github.com/zJay26/vscode-markdown-live/actions/workflows/ci.yml/badge.svg" alt="类型检查、核心测试与构建" /></a>
   <img src="https://img.shields.io/badge/VS_Code-1.96%2B-2767df?style=flat-square" alt="VS Code 1.96 或更高" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-23956f?style=flat-square" alt="MIT License" /></a>

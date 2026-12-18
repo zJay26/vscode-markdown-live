@@ -13,6 +13,7 @@
 
 <p align="center">
   <a href="https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay"><img src="https://img.shields.io/badge/Marketplace-install-2767df?style=flat-square" alt="Install from Marketplace" /></a>
+  <a href="https://github.com/zJay26/vscode-markdown-live/releases"><img src="https://img.shields.io/github/downloads/zJay26/vscode-markdown-live/total?style=flat-square" alt="Total downloads" /></a>
   <a href="https://github.com/zJay26/vscode-markdown-live/actions/workflows/ci.yml"><img src="https://github.com/zJay26/vscode-markdown-live/actions/workflows/ci.yml/badge.svg" alt="Type checks, core tests and build" /></a>
   <img src="https://img.shields.io/badge/VS_Code-1.96%2B-2767df?style=flat-square" alt="VS Code 1.96 or later" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-23956f?style=flat-square" alt="MIT License" /></a>
