@@ -1,6 +1,6 @@
 # 宣传视频
 
-50 秒、60 fps，横屏 1920×1080 与竖屏 1080×1920，中英文各一套。成片输出到 `artifacts/promo/`，不纳入 Git；这里的脚本不进入 VSIX。
+49 秒、60 fps，横屏 1920×1080 与竖屏 1080×1920，中英文各一套。成片输出到 `artifacts/promo/`，不纳入 Git；这里的脚本不进入 VSIX。
 
 ## 复现
 
@@ -14,8 +14,8 @@ node scripts/promo/render.mjs  --lang zh --format landscape
 ```
 
 - 只重录一场：`capture.mjs ... --only math,file`；双栏画面为 `--only panes`
-- 看静帧：`render.mjs ... --still 11.1,34.6`
-- 出封面：`render.mjs ... --cover 13.4`
+- 看静帧：`render.mjs ... --still 11.1,33.6`
+- 出封面：`render.mjs ... --cover 12.65`
 - 渲染每 4 秒存一段，中断后重跑会接着做；内存不足时会等待或拒绝启动。
 
 ## 文件

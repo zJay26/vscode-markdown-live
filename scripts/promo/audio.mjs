@@ -53,12 +53,11 @@ whoosh(IMPACT - .55, .55, { gain: 1.1, from: 250, to: 8000, peak: .97 });
 { let p = 0; add(sfx, IMPACT, 2.2, t => { p += (34 + 95 * decay(t, .07)) / SR; return Math.tanh(1.7 * Math.sin(TAU * p)) * decay(t, .42); }, { gain: .8 }); const lp = lowpass(); add(sfx, IMPACT, 1.8, t => lp(noise(), 400 + 11000 * decay(t, .16)) * decay(t, .28), { gain: .6, send: .7 }); }
 [77, 81, 84, 88, 93].forEach((m, i) => bell(IMPACT + i * .045, m, { gain: .9, pan: (i - 2) * .3, d: .9 }));
 const F = [41, [65, 69, 72, 76]], G = [43, [67, 71, 74, 76]], Em = [40, [64, 67, 71, 74]], Am = [45, [64, 69, 72, 76]], Dm = [38, [65, 69, 72, 74]];
-// Two-second bars, plus one half bar that holds under the title card.
-const bars = [F, G, [...G, 1], Em, Am, F, G, Em, Am, F, G, Em, Am, F, G, Dm, F, G];
+const bars = [F, G, Em, Am, F, G, Em, Am, F, G, Em, Am, F, G, Dm, F, G];
 const kicks = [IMPACT];
 let at = IMPACT;
-bars.forEach(([root, notes, length = 2], i) => {
-  const full = i > 2, thin = at === 40; // one bar of air under the source scene
+bars.forEach(([root, notes], i) => {
+  const length = 2, full = i > 1, thin = at === 39; // one bar of air under the source scene
   pad(at, length, notes, { gain: full ? 1 : 1.25, from: full ? 1300 : 900, to: full ? 2300 : 2000 }); pad(at, length, [root + 12], { gain: .8 });
   for (let s = 0; s < length * 4; s++) if (full ? [0, 1, 3, 4, 6, 7].includes(s) : s === 0 || s === 5) bass(at + s * .25, full ? .21 : .5, root + (s === 7 ? 12 : 0), thin ? .6 : 1);
   const arp = [0, 2, 1, 3, 2, 0, 3, 1, 0, 2, 3, 1, 2, 3, 1, 2];
@@ -68,7 +67,7 @@ bars.forEach(([root, notes, length = 2], i) => {
 });
 if (at !== END) throw new Error(`The score ends at ${at}s, not on the end card at ${END}s`);
 kicks.forEach((k, i) => i && kick(k));
-[[16.5, 81], [18, 84], [20, 88], [20.5, 86], [22, 83], [24, 79], [24.5, 83], [26, 84], [28, 88], [28.5, 91], [30, 86], [32, 83], [32.5, 86], [34, 88], [36, 84], [36.5, 88], [38, 86], [42, 84], [42.5, 88], [43, 91], [44, 86], [44.5, 91], [45, 95]].forEach(([t, m]) => bell(t, m, { gain: .55, d: .45, pan: .15, target: music }));
+[[15.5, 81], [17, 84], [19, 88], [19.5, 86], [21, 83], [23, 79], [23.5, 83], [25, 84], [27, 88], [27.5, 91], [29, 86], [31, 83], [31.5, 86], [33, 88], [35, 84], [35.5, 88], [37, 86], [41, 84], [41.5, 88], [42, 91], [43, 86], [43.5, 91], [44, 95]].forEach(([t, m]) => bell(t, m, { gain: .55, d: .45, pan: .15, target: music }));
 [84, 88, 91].forEach((m, i) => bell(TITLE + i * .07, m, { gain: .9, d: .7, pan: (i - 1) * .4 })); whoosh(OPEN - .55, .6, { gain: .6, peak: .7 });
 for (let t = END - 1; t < END; t += .125) clap(t, .25 + (t - END + 1) * .6);
 whoosh(END - 1.6, 1.6, { gain: .9, from: 300, to: 9000, peak: .97 });

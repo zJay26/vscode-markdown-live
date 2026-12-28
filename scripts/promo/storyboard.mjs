@@ -1,6 +1,6 @@
 // Single source of truth for the promo: timing, copy and layout.
 // Imported by the Node scripts and by stage.html in the browser.
-export const FPS = 60, DURATION = 50, BPM = 120;
+export const FPS = 60, DURATION = 49, BPM = 120;
 
 export const FORMATS = {
   landscape: { width: 1920, height: 1080, viewport: { width: 1000, height: 720 }, dpr: 2 },
@@ -10,17 +10,17 @@ export const FORMATS = {
 // Moments the viewer's gaze lands on the other pane; the gaps shrink on purpose.
 // The soundtrack pans one note to the matching side for each landing.
 export const GAZE = [3.5, 5.5, 6.5, 7.25, 7.75, 8.125, 8.5, 8.75, 8.875, 9, 9.125, 9.25, 9.375];
-export const HOOK = 3, FREEZE = 9.5, IMPACT = 11, TITLE = 14, END = 46; // HOOK: the opening line gives way to the two panes
+export const HOOK = 3, FREEZE = 9.5, IMPACT = 11, TITLE = 13, END = 45; // HOOK: the opening line gives way to the two panes
 export const TYPING = 1.35; // seconds the opening line takes to type
 
 export const SCENES = [
-  { id: 'open', start: 17, end: 21 },
-  { id: 'write', start: 21, end: 27 },
-  { id: 'table', start: 27, end: 31 },
-  { id: 'math', start: 31, end: 35 },
-  { id: 'diagram', start: 35, end: 39 },
-  { id: 'source', start: 39, end: 43 },
-  { id: 'file', start: 43, end: 46 },
+  { id: 'open', start: 16, end: 20 },
+  { id: 'write', start: 20, end: 26 },
+  { id: 'table', start: 26, end: 30 },
+  { id: 'math', start: 30, end: 34 },
+  { id: 'diagram', start: 34, end: 38 },
+  { id: 'source', start: 38, end: 42 },
+  { id: 'file', start: 42, end: 45 },
 ];
 
 // '|' marks the line break used where a caption is narrow.
