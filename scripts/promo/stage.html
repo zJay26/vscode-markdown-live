@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+<meta charset="UTF-8">
+<title>Markdown Live — promo stage</title>
+<!-- Deterministic compositor: window.renderAt(seconds) fully defines the frame.
+     No CSS animation, no clock. Editor pictures come from capture.mjs. -->
+<style>
+@font-face{font-family:Promo;src:url('/fonts/NotoSansSC-VF.ttf');font-weight:100 900}
+@font-face{font-family:Code;src:url('/fonts/CascadiaCode.ttf');font-weight:200 700}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#090d15}
+body{font-family:Promo,sans-serif;font-kerning:normal;-webkit-font-smoothing:antialiased}
+.abs{position:absolute;left:0;top:0}.fill{position:absolute;inset:0}
+#dark{background:radial-gradient(120% 90% at 50% 42%,#152036 0,#0b111d 55%,#070a11 100%);overflow:hidden}
+#light{background:linear-gradient(160deg,#f8faff 0,#edf3ff 55%,#e2ebff 100%);overflow:hidden}
+.blob{position:absolute;border-radius:50%}
+.grid{position:absolute;inset:-60px;background-image:radial-gradient(#1769ff 1.3px,transparent 1.6px);background-size:44px 44px;opacity:.13}
+.caption{position:absolute;font-weight:800;letter-spacing:-.02em;white-space:nowrap;color:#0f1e3d}
+.caption .line{display:block}.caption .u{display:inline-block;white-space:pre;will-change:transform}
+.caption .hot{color:#1769ff}
+#dark .caption{color:#f3f7ff}
+.mono{font-family:Code,Promo,monospace}
+#hook{white-space:pre;color:#f3f7ff;font-weight:600}
+#hook .sym{color:#4f8dff}
+#hookcaret{background:#4f8dff}
+#code{position:absolute;left:0;top:0;transform-origin:50% 50%}
+#code .base{position:absolute;left:0;top:0;border-radius:18px;display:block;box-shadow:0 40px 110px #000c}
+.well{position:absolute;background:#1f1f1f}
+.pane{position:absolute;overflow:hidden;background:#1f1f1f}
+.pane img{position:absolute;display:block}
+.gaze{position:absolute;border-radius:50%;background:radial-gradient(circle,#fff 0,#ffd98a 16%,#ffb02e88 38%,#ffb02e00 70%)}
+.hit{position:absolute;background:linear-gradient(90deg,#ffb02e55,#ffb02e18);border-left:4px solid #ffb02e;border-radius:4px}
+#ring{position:absolute;border-radius:50%;border:solid #1769ff}
+#window{position:absolute;left:0;top:0;overflow:hidden;background:#f4f6fa;transform-origin:50% 50%}
+#window .layer{position:absolute;inset:0;overflow:hidden}
+#window img{position:absolute;left:0;top:0;transform-origin:0 0;display:block}
+#edge{position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1.5px #1c3b7a26}
+#pointer{position:absolute;left:0;top:0;width:18px;height:24px;transform-origin:0 0;filter:drop-shadow(0 3px 4px #0005)}
+#ripple{position:absolute;border-radius:50%;border:solid #1769ff}
+#glow{position:absolute;inset:0;border-radius:inherit}
+#chip,.cap{position:absolute;font-family:Code,Promo,monospace;font-weight:600;color:#fff;background:#1769ff;white-space:pre}
+.key{display:inline-flex;align-items:center;justify-content:center;background:#fff;color:#17305f;font-weight:700;border:2px solid #c3d3f3;border-bottom-width:7px}
+.search{position:absolute;background:#fff;display:flex;align-items:center;color:#12213f;font-weight:600;white-space:pre}
+canvas{position:absolute;left:0;top:0;pointer-events:none}
+#shade{pointer-events:none}
+</style>
+<body>
+<div id="dark" class="fill"></div>
+<div id="light" class="fill"></div>
+<canvas id="fx"></canvas>
+<script type="module" src="./stage.mjs"></script>
+</body>
+</html>
