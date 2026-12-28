@@ -90,6 +90,15 @@ try{
   if(!saved.includes('已验证'))throw new Error('Rendered edit was not saved to the real Markdown file');
   await frame.locator('.formula-preview svg').waitFor({timeout:15000});
   await frame.getByRole('button',{name:'段落源码',exact:true}).click();await frame.locator('.source-panel').waitFor();await frame.getByRole('button',{name:'完成',exact:true}).click();
+  // VS Code runs its own Select All on the whole webview when Ctrl+A reaches it.
+  await frame.getByRole('button',{name:'编辑 Mermaid 图表',exact:true}).click();
+  const diagramSource=frame.locator('.special-editor .cm-content');
+  await diagramSource.click();await expect(diagramSource).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+a');await page.waitForTimeout(500);
+  await expect(diagramSource).toBeFocused();
+  const selected=await frame.evaluate(()=>getSelection().toString());
+  if(!selected.includes('flowchart LR')||selected.includes('安装后验证'))throw new Error(`Ctrl+A left the diagram source: ${selected.slice(0,80)}`);
+  await frame.locator('.special-editor').getByRole('button',{name:'完成',exact:true}).click();
   await frame.locator('#content-zoom').click();await expect(frame.locator('#content-zoom')).toHaveText('100%');
   await frame.getByRole('button',{name:'大纲',exact:true}).click();
   const outlineFilter = frame.getByRole('searchbox',{name:'筛选章节'});

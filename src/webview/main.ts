@@ -520,7 +520,8 @@ function updateOutline(filter: string) {
       const current = documentInfo(view.state.doc).headings[index];
       if (!current) return;
       const target = TextSelection.near(view.state.doc.resolve(current.pos + 1));
-      view.dispatch(view.state.tr.setSelection(target).scrollIntoView()); view.focus();
+      // ProseMirror only scrolls to a selection that already has DOM focus.
+      view.focus(); view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
       if (window.innerWidth <= 760) action('outline');
     };
     headings.append(button);
@@ -551,7 +552,7 @@ function updateActiveHeading() {
 function navigateHeading(slug: string) {
   let decoded: string; try { decoded = decodeURIComponent(slug); } catch { notify('此章节链接的编码无效。'); return; }
   const heading = documentInfo(view.state.doc).headings.find(h => h.slug === decoded);
-  if (heading) view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(heading.pos + 1))).scrollIntoView());
+  if (heading) { view.focus(); view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(heading.pos + 1))).scrollIntoView()); }
   else notify('文档中没有找到这个章节。');
 }
 async function form(title: string, fields: { name: string; label: string; value?: string; required?: boolean }[]): Promise<Record<string,string> | undefined> {

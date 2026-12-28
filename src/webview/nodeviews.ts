@@ -2,7 +2,7 @@ import type { Node as PMNode } from '@milkdown/kit/prose/model';
 import type { EditorView as PMView, NodeView } from '@milkdown/kit/prose/view';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { EditorState } from '@codemirror/state';
-import { defaultKeymap } from '@codemirror/commands';
+import { defaultKeymap, selectAll } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import katex from 'katex';
 import { schema } from '../core/schema';
@@ -11,7 +11,8 @@ export function sourceEditor(parent: HTMLElement, value: string, change: (text: 
   return new EditorView({ parent, state: EditorState.create({ doc: value, extensions: [
     markdown(), EditorView.lineWrapping, lineNumbers(),
     EditorView.contentAttributes.of({ 'aria-label': '源码编辑区', spellcheck: 'false' }),
-    keymap.of([{ key: 'Escape', run: () => { close(); return true; } }, { key: 'Mod-Enter', run: () => { close(); return true; } }, { key: 'Mod-z', run: () => { history(false); return true; } }, { key: 'Mod-Shift-z', run: () => { history(true); return true; } }, ...defaultKeymap]),
+    // Once a Ctrl+A reaches the window, VS Code selects the whole webview, so typing would replace the document.
+    keymap.of([{ key: 'Mod-a', run: selectAll, stopPropagation: true }, { key: 'Escape', run: () => { close(); return true; } }, { key: 'Mod-Enter', run: () => { close(); return true; } }, { key: 'Mod-z', run: () => { history(false); return true; } }, { key: 'Mod-Shift-z', run: () => { history(true); return true; } }, ...defaultKeymap]),
     EditorView.updateListener.of(update => { if (update.docChanged) change(update.state.doc.toString()); }),
   ] }) });
 }

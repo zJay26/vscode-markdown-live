@@ -234,3 +234,47 @@ test('adopting the file waits for successful recovery and keeps the draft on fai
   await expect(page.locator('#conflict')).toBeHidden();
   expect(await page.evaluate(() => (window as any).savedViewState.draft)).toBeUndefined();
 });
+
+test('KaTeX radicals and stretchy accents keep their glyph height', async ({ page }) => {
+  await setDocument(page, '$$\n\\sqrt{\\pi} + \\overrightarrow{AB}\n$$\n\n```mermaid\nflowchart LR\n A --> B\n```\n');
+  const radical = page.locator('.formula-preview .katex .sqrt svg');
+  await expect(radical).toHaveCount(1);
+  expect(await radical.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThan(15);
+  // KaTeX draws these wider than their box and crops them.
+  expect(await radical.evaluate(el => getComputedStyle(el).maxWidth)).toBe('none');
+  await expect(page.locator('.formula-preview > svg')).toHaveCSS('max-width', /%|px/);
+});
+
+test('the first outline click scrolls before the document has focus', async ({ page }) => {
+  await setDocument(page, `# First\n\n${'paragraph\n\n'.repeat(60)}## Last\n\nend\n`);
+  await page.getByRole('button', { name: '大纲', exact: true }).click();
+  await page.locator('#headings button').last().click();
+  await expect.poll(() => page.locator('#canvas').evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await expect(page.locator('.markdown-content h2')).toBeInViewport();
+});
+
+test('source editors use the VS Code editor font', async ({ page }) => {
+  await page.evaluate(() => document.documentElement.style.setProperty('--vscode-editor-font-family', '"Courier New"'));
+  await setDocument(page, 'paragraph\n\n$$\nx\n$$\n');
+  await page.getByRole('button', { name: '编辑公式', exact: true }).click();
+  await expect(page.locator('.special-editor .cm-content')).toHaveCSS('font-family', '"Courier New"');
+  await expect(page.locator('.special-editor .cm-gutters')).toHaveCSS('font-family', '"Courier New"');
+});
+
+test('select all inside a source editor stays inside it', async ({ page }) => {
+  await setDocument(page, 'before\n\n$$\nx+y\n$$\n\nafter\n');
+  // VS Code answers a Ctrl+A that reaches the webview window by selecting the whole page.
+  await page.evaluate(() => window.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'a') setTimeout(() => document.execCommand('selectAll')); }));
+  await page.getByRole('button', { name: '编辑公式', exact: true }).click();
+  await expect(page.locator('.special-editor .cm-content')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+a'); await page.waitForTimeout(100);
+  await page.keyboard.insertText('z');
+  await expect.poll(() => currentText(page)).toBe('before\n\n$$\nz\n$$\n\nafter\n');
+  await page.keyboard.press('Escape');
+  await page.locator('.markdown-content p').first().click();
+  await page.getByRole('button', { name: '段落源码', exact: true }).click();
+  await expect(page.locator('.source-panel .cm-content')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+a'); await page.waitForTimeout(100);
+  await page.keyboard.insertText('changed');
+  await expect.poll(() => currentText(page)).toBe('changed\n\n$$\nz\n$$\n\nafter\n');
+});
