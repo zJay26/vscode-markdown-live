@@ -125,3 +125,23 @@ test('remote images require an explicit click in ask mode and never resolve in o
   await send(page,{type:'images',urls:{'https://example.invalid/x.png':'https://example.invalid/x.png'}});
   await expect(page.locator('.image-node img')).not.toHaveAttribute('src',/.+/); expect(urls).toHaveLength(0);
 });
+
+test('paste reads a newly placed DOM caret before the asynchronous selectionchange event', async ({page}) => {
+  const text = '| top | heading |\n| --- | --- |\n| keep | target |\n';
+  await open(page,text);
+  await page.locator('th').first().click();
+  await expect.poll(() => page.evaluate(() => window.markdownLiveTest.view.state.selection.$from.parent.textContent)).toBe('top');
+  const beforePaste = await page.evaluate(() => {
+    // Move only the native caret, and paste in the same task. Chromium has
+    // not yet notified the editor, so the model still points to the header.
+    window.getSelection()!.collapse(document.querySelectorAll('td p')[1].firstChild!, 2);
+    const old = window.markdownLiveTest.view.state.selection.$from.parent.textContent;
+    const data = new DataTransfer(); data.setData('text/plain','A\tB\nC\tD');
+    document.querySelector('.markdown-content')!.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+    return old;
+  });
+  expect(beforePaste).toBe('top');
+  await expect(page.locator('th')).toHaveText(['top','heading','']);
+  await expect(page.locator('td')).toHaveText(['keep','A','B','','C','D']);
+  await page.keyboard.press('Control+z'); await expect.poll(()=>current(page)).toBe(text);
+});

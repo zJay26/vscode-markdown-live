@@ -11,7 +11,7 @@ import { wrapInList, splitListItem, liftListItem, sinkListItem } from '@milkdown
 import { inputRules, wrappingInputRule, textblockTypeInputRule } from '@milkdown/kit/prose/inputrules';
 import { gapCursor } from '@milkdown/kit/prose/gapcursor';
 import { dropCursor } from '@milkdown/kit/prose/dropcursor';
-import { tableEditing, goToNextCell, addRowAfter, addColumnAfter, deleteRow, deleteColumn, deleteTable, isInTable } from 'prosemirror-tables';
+import { CellSelection, tableEditing, goToNextCell, addRowAfter, addColumnAfter, deleteRow, deleteColumn, deleteTable, isInTable } from 'prosemirror-tables';
 import type { EditorView as CMView } from '@codemirror/view';
 import { SourceDocument } from '../core/markdown';
 import { schema, fromSource } from '../core/schema';
@@ -261,6 +261,13 @@ function initialize(text: string) {
       image: (n, v, p) => new ImageView(n, v, p, actions),
     },
     handleDOMEvents: {
+      paste: () => {
+        // A paste can precede selectionchange, even after a completed click.
+        // Resolve the native caret before PM parses the slice for a stale cell.
+        // A rectangle has no equivalent native DOM selection.
+        if (!(view.state.selection instanceof CellSelection)) readDOMSelection();
+        return false;
+      },
       keydown: (_view, e) => {
         // Native selectionchange is asynchronous in Chromium. Read the current
         // DOM selection before handling another rapid key to avoid using an old caret.
@@ -378,6 +385,7 @@ function receive(message: HostMessage) {
   if (message.type === 'command') {
     if (!view) return;
     if (message.action === 'pastePlain' || message.action === 'pasteMarkdown' || message.action === 'pasteTable') {
+      if (!(view.state.selection instanceof CellSelection)) readDOMSelection();
       pasteContent(message.text ?? '', '', message.action); view.focus(); return;
     }
     const commands: Record<string,string> = { sourceBlock:'source', copyMarkdown:'copy-markdown' };
