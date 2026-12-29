@@ -6,7 +6,7 @@ body:
     id: version
     attributes:
       label: 扩展与 VS Code 版本 / Versions
-      placeholder: "Markdown Live 0.2.4 / VS Code 1.96.3"
+      placeholder: "Markdown Live 0.3.0 / VS Code 1.96.3"
     validations:
       required: true
   - type: dropdown
@@ -40,7 +40,7 @@ body:
     id: markdown
     attributes:
       label: 最小 Markdown 示例 / Minimal Markdown example
-      description: 请移除私人内容，保留能复现问题的语法。可在下方另附截图。
+      description: 请脱敏后附操作前的 Markdown、期望保存的内容和实际保存的内容。尽量保留换行与标点。
       render: markdown
   - type: textarea
     id: details

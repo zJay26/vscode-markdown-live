@@ -1,0 +1,21 @@
+{
+  "trust": "受限模式下禁用远程图片、图片导入和打开链接。",
+  "command.open": "Markdown Live: 打开可视化编辑",
+  "command.source": "Markdown Live: 打开对应源码",
+  "command.outline": "Markdown Live: 切换大纲",
+  "command.focus": "Markdown Live: 切换专注模式",
+  "command.find": "Markdown Live: 查找正文",
+  "command.sourceBlock": "Markdown Live: 编辑段落源码",
+  "command.copyMarkdown": "Markdown Live: 复制全文 Markdown",
+  "command.pasteMarkdown": "Markdown Live: 按 Markdown 粘贴",
+  "command.pastePlain": "Markdown Live: 粘贴为纯文本",
+  "command.pasteTable": "Markdown Live: 粘贴为表格（TSV）",
+  "markdownLive.fontSize": "正文字号（px）",
+  "markdownLive.lineHeight": "正文行高",
+  "markdownLive.contentWidth": "正文最大宽度（px）",
+  "markdownLive.assetsDirectory": "相对于文档的图片目录；${documentName} 为不含扩展名的文档名",
+  "markdownLive.language": "编辑界面语言，auto 跟随 VS Code 显示语言。",
+  "markdownLive.remoteImages": "在受信任的工作区自动加载 HTTPS 图片、点击后单张加载或禁止加载远程图片。",
+  "markdownLive.usePreviewShortcut": "用 Ctrl+Shift+V（macOS 为 Cmd+Shift+V）打开 Markdown Live。关闭后保留原生预览快捷键。",
+  "markdownLive.focusShortcut": "在 Markdown Live 中使用 Ctrl+Shift+F（macOS 为 Cmd+Shift+F）切换专注模式。"
+}

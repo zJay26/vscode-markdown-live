@@ -8,6 +8,6 @@ await runHostSuite(workspace, 'host-report.json', null, async suite => {
     vscodeExecutablePath: await vscodeExecutable(),
     extensionDevelopmentPath: resolve('.'),
     extensionTestsPath: suite,
-    launchArgs: [workspace, '--user-data-dir', resolve('.local-test/profile'), '--extensions-dir', resolve('.local-test/extensions'), '--disable-telemetry'],
+    launchArgs: [workspace, '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', '--user-data-dir', resolve('.local-test/profile'), '--extensions-dir', resolve('.local-test/extensions'), '--disable-telemetry'],
   });
 });

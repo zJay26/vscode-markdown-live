@@ -12,7 +12,8 @@ const fps = 50, dt = 1 / fps;
 const ease = t => t * t * t * (t * (t * 6 - 15) + 10);
 const arrow = '<svg viewBox="0 0 18 24"><path d="M2 1.5v17l4.4-4 3.5 7 3-1.5-3.5-6.8 5.8-.4Z" fill="white" stroke="#222" stroke-width="1.15" stroke-linejoin="round"/></svg>';
 const ibeam = '<svg viewBox="0 0 18 24"><path d="M5 3h8M9 3v18M5 21h8" fill="none" stroke="white" stroke-width="3"/><path d="M5 3h8M9 3v18M5 21h8" fill="none" stroke="#222" stroke-width="1.25"/></svg>';
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const executablePath = process.env.MARKDOWN_LIVE_BROWSER_EXECUTABLE;
+const browser = await chromium.launch({ ...(executablePath ? { executablePath } : { channel: 'msedge' }), headless: true });
 let page;
 const frames = [], checkpoints = [], errors = [];
 let elapsed = 0, caption = '', stage = 'opening', pointer = { x: 1140, y: 660 };
@@ -21,7 +22,8 @@ try {
   page = await context.newPage(); page.on('pageerror', e => errors.push(e.message));
   await page.goto(`${url}/scripts/demo.html?scene=writing`);
   await expect(page.locator('#outline')).toBeVisible();
-  await expect(page.locator('.formula-preview svg')).toBeVisible();
+  // The chart may still be outside the editor's render window.
+  await expect(page.locator('.formula-preview.diagram')).toBeAttached();
   await page.evaluate(() => document.fonts.ready);
   // Screenshot timing must not determine whether the insertion caret is visible.
   if (!await page.evaluate(() => CSS.supports('caret-animation', 'manual'))) {
@@ -138,19 +140,23 @@ try {
   await click(page.getByRole('button', { name: '编辑公式', exact: true }), .56);
   const mathNode = page.locator('.special-node').filter({ has: page.getByRole('button', { name: '编辑公式', exact: true }) });
   const mathEditor = mathNode.locator('.special-editor');
-  caption = '使用求和模板，即时查看公式';
+  caption = '选中原公式，插入求和模板';
+  await page.keyboard.press('Control+a'); await hold(.18);
   await move(await center(mathEditor.getByRole('combobox', { name: '插入模板' })), .44); await hold(.20);
   await mathEditor.getByRole('combobox', { name: '插入模板' }).selectOption({ label: '求和' });
   await expect(mathNode.locator('.katex')).toContainText('∑'); await hold(.75);
   await click(mathEditor.getByRole('button', { name: '完成', exact: true }), .60);
   caption = '继续向下，在同一篇笔记中编辑流程';
   await navigate('一个流程', .70);
+  await expect(page.locator('.formula-preview.diagram svg')).toBeVisible();
   await click(page.getByRole('button', { name: '编辑 Mermaid 图表', exact: true }), .52);
   const diagramNode = page.locator('.special-node').filter({ has: page.getByRole('button', { name: '编辑 Mermaid 图表', exact: true }) });
   const diagramEditor = diagramNode.locator('.special-editor');
   caption = '切换时序图模板，清楚表达消息与回复';
   await move(await center(diagramEditor.getByRole('combobox', { name: '插入模板' })), .46); await hold(.20);
   await diagramEditor.getByRole('combobox', { name: '插入模板' }).selectOption({ label: '时序图' });
+  await hold(.34);
+  await click(diagramEditor.getByRole('button', { name: '替换整图', exact: true }), .48);
   await expect(diagramNode.locator('.formula-preview svg')).toContainText('Alice'); await hold(.85);
   await click(diagramEditor.getByRole('button', { name: '完成', exact: true }), .60);
   await page.keyboard.press('Control+s'); await hold(.40);

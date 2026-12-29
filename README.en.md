@@ -34,7 +34,7 @@
 
 ![Open Markdown Live, write directly, navigate to math and diagrams, then edit a block's source](https://raw.githubusercontent.com/zJay26/vscode-markdown-live/7e94a52aaf138b08d8cfe054d6707924a97b604c/docs/demo/overview.gif)
 
-<sub>The opening simulates VS Code's source editor. The remaining scenes use the real editor's browser preview and a [public sample document](docs/demo/sample.md). Timing is choreographed for the demonstration; no personal files are shown. See the [capture notes](docs/demo/README.md) and [validation records](VALIDATION.md). The editor UI is currently in Chinese.</sub>
+<sub>The opening simulates VS Code's source editor. The remaining scenes use the real editor's browser preview and a [public sample document](docs/demo/sample.md). Timing is choreographed for the demonstration. No personal files are shown. See the [capture notes](docs/demo/README.md) and [validation records](VALIDATION.md). The demo uses the Chinese interface. English is also available.</sub>
 
 <details>
 <summary>Static light and dark theme preview</summary>
@@ -45,52 +45,53 @@
   <img src="https://raw.githubusercontent.com/zJay26/vscode-markdown-live/main/docs/images/editor-light.png" alt="Markdown Live static preview: selected text, outline, math, a table and tasks" />
 </picture>
 
-<sub>Static screenshots show the icon and UI from 0.2.4. The current icon at the top of this page uses the selected 01 flat refinement, preserving the original design elements.</sub>
+<sub>Captured in the standalone browser preview. See the [block source example](docs/images/inline-source.png) and [screenshot notes](docs/images/README.md).</sub>
 
 </details>
 
 ## Start writing in three steps
 
 1. Install from the [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay), or search for `@id:zJay.markdown-live-zjay` in VS Code's Extensions view.
-2. Open a `.md` / `.markdown` file, then click the blue **Z / MD** title-bar icon or press **Ctrl+Shift+V** in the source editor.
-3. Click the rendered text and write. Use **Ctrl+S** to save and select text to format it.
+2. Open a `.md` or `.markdown` file. Click the blue **Z / MD** title-bar icon or press **Ctrl+Shift+V** in the source editor.
+3. Click the rendered text and write. Select text to format it and press **Ctrl+S** to save.
 
-Or install from your terminal:
+You can also install from the terminal or download a VSIX from [GitHub Releases](https://github.com/zJay26/vscode-markdown-live/releases/latest).
 
 ```sh
 code --install-extension zJay.markdown-live-zjay
 ```
 
-Windows and Remote WSL are supported. Install the extension in the WSL environment when using a WSL window. Default editor associations stay unchanged; VS Code's built-in side preview remains available with `Ctrl+K V`. On macOS, shortcuts use `⌘` instead of `Ctrl`; see [VALIDATION.md](VALIDATION.md) for the environments actually tested.
+The editor follows VS Code's display language by default. Set `markdownLive.language` to `en` for English or `zh` for Chinese. On macOS use `⌘` in place of `Ctrl`. In a Remote WSL window, install the extension in the corresponding WSL environment.
 
-> **Migrating from the local build:** `markdown-live-local.markdown-live` and the Marketplace extension have different IDs. Disable or uninstall the old extension after installing the new one to avoid duplicate commands. Markdown files, images and `markdownLive.*` settings need no conversion.
-
-See the [Marketplace page](https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay) for the latest public version and [package.json](package.json) for the source version. [GitHub Releases](https://github.com/zJay26/vscode-markdown-live/releases/latest) currently contains the older **0.2.0** release. Use the Marketplace or [build a VSIX from source](docs/development.md) for the current version.
+Default editor associations stay unchanged. To keep `Ctrl+Shift+V` for VS Code's built-in preview, set `markdownLive.usePreviewShortcut` to `false`. The side preview is still available with `Ctrl+K` followed by `V`.
 
 ## What you can do
 
 | Task | How it works |
 | --- | --- |
-| **Write and format directly** | Paragraphs, headings, lists, quotes and tasks; a selection toolbar and `/` insert menu |
-| **Use source on demand** | Open a block in CodeMirror or jump to the native Markdown editor |
-| **Write technical notes** | KaTeX math, Mermaid diagrams, GFM tables, footnotes and Pandoc Figure / Caption containers |
-| **Add images** | Paste a screenshot or drop an image; save beside the document and insert a relative path |
-| **Navigate longer documents** | A filterable outline, full-source find/replace, focus mode, word counts and reading progress |
-| **Adjust the page** | `Ctrl` + mouse wheel scales content from 50% to 200% without resizing the toolbar |
-| **Keep your workflow** | Native save and undo, external-edit synchronization and recovery drafts for overlapping changes |
+| **Write and format** | Use the selection toolbar or type `/` in an empty paragraph to insert a heading, list, quote, table or footnote |
+| **Edit a block's source** | Press `Ctrl+Shift+M` to edit the current block in CodeMirror and `Esc` to return to the corresponding text. Open the native editor for the full source |
+| **Work with tables** | Paste spreadsheet data, drag to select cells and use `•••` to copy TSV or move rows and columns. Drag a column edge to resize it for the current view |
+| **Write code samples** | Choose the language, toggle line numbers, fold a block or copy the code. Common languages support syntax highlighting |
+| **Edit math and diagrams** | Click a KaTeX equation for LaTeX completion and templates. Click a Mermaid diagram to edit its source |
+| **Add images** | Paste a screenshot or drop an image to save it alongside the document and insert a relative path |
+| **Find and replace** | `Ctrl+F` / `Ctrl+H` search visible text. Ordinary code blocks are included by default. Replacements skip matches crossing formatting or link boundaries |
+| **Navigate longer documents** | `Ctrl+Shift+O` opens a filterable outline. `Ctrl` + mouse wheel scales the document from 50% to 200%. Track reading progress, word counts and tasks in the status bar |
+
+Search for `Markdown Live` in the Command Palette to paste as Markdown, plain text or a TSV table. Choose **Toggle Focus Mode** to hide the toolbars and outline. Enable `markdownLive.focusShortcut` to toggle focus mode with `Ctrl+Shift+F`.
 
 ## Your files stay yours
 
-- **Plain Markdown:** local text patches preserve untouched markers, blank lines, comments, definitions and line endings. Edited structures may use standard Markdown formatting where needed.
-- **Offline editing:** scripts, fonts, math and diagram renderers are bundled. Remote images referenced by your document still require a network connection.
-- **Images beside the document:** the default location is `assets/<document-name>/`; Remote WSL writes to the WSL filesystem.
-- **Recoverable conflicts:** non-overlapping edits are rebased where possible; overlapping edits stop submission and keep a draft for comparison and recovery.
+- **Plain Markdown.** Regular typing updates the affected block and aims to preserve untouched markers, blank lines, comments, definitions and line endings. Structural edits may use standard Markdown formatting.
+- **Native save and undo.** The editor uses VS Code's document history. It tries to merge independent edits using their actual positions. When changes overlap or positions are uncertain, editing pauses and you can compare the recovery draft with the current file.
+- **Image privacy.** New images go to `assets/<document-name>/` by default. Trusted workspaces load HTTPS images automatically. Set `markdownLive.remoteImages` to `ask` to load individual images on click, or `never` to block remote images.
+- **Offline editing.** The extension bundles fonts, scripts and renderers. Restricted Mode disables remote images, image imports and opening external links.
 
 ## Current limits
 
-Markdown Live is intended for notes, technical documentation and research writing. Tables follow Markdown's structure without merged cells. It does not provide PDF / Word export, BibTeX / Zotero integration or drag-and-drop diagram design. Pandoc containers preserve attributes and support Figure / Caption layout; they do not load Word template styles.
+GFM tables cannot represent merged cells or hard breaks within cells. Pandoc containers preserve attributes and support Figure / Caption layout without loading Word template styles. The extension does not provide PDF / Word export, BibTeX / Zotero integration or drag-and-drop diagram design.
 
-See [validation records (中文)](VALIDATION.md) for evidence and limits. Physical Chinese IME testing remains pending. Windows and Remote WSL checks are recorded separately for each tested version.
+See the [validation records](VALIDATION.md) for tested platforms, Remote WSL coverage and physical Chinese IME testing.
 
 ## Development and contributions
 
@@ -103,19 +104,24 @@ npm ci
 npm run dev
 ```
 
-The standalone browser preview uses browser storage and does not write workspace files. See the [development guide (中文)](docs/development.md) for builds, tests and VSIX packaging. Linux CI runs the base checks, Chromium tests and installed VSIX UI tests in parallel.
+The standalone preview uses browser storage and does not write workspace files. Run `npm test` for core regressions and `npm run benchmark` to measure document updates and host edit merging. The [development guide](docs/development.md) covers browser, VS Code host and installed VSIX tests.
 
 **TypeScript · VS Code Custom Editor · Milkdown / ProseMirror · CodeMirror 6 · KaTeX · Mermaid**
 
-- [User guide (中文)](docs/usage.md): installation, shortcuts, settings and supported syntax.
-- [Contributing (中文)](CONTRIBUTING.md): reproducible issues, changes and validation.
-- [Releasing and updating (中文)](docs/releasing.md): publishing to the Marketplace and receiving local updates.
-- [Changelog (中文)](CHANGELOG.md) and [validation records (中文)](VALIDATION.md).
-- [Issues](https://github.com/zJay26/vscode-markdown-live/issues/new/choose): bugs and concrete feature requests. Chinese and English reports are welcome.
+| Document | Contents |
+| --- | --- |
+| [User guide](docs/usage.md) | Installation, shortcuts, settings and migration from the old local build |
+| [Development](docs/development.md) | Build, tests, benchmarks and project structure |
+| [Releasing and updating](docs/releasing.md) | GitHub Releases, Marketplace publishing and local updates |
+| [Contributing](CONTRIBUTING.md) | Reproducible issues, changes and validation |
+| [Validation](VALIDATION.md) | Test environments, results and limitations |
+| [Changelog](CHANGELOG.md) | Changes by version |
+
+The linked guides are in Chinese. [Issue reports](https://github.com/zJay26/vscode-markdown-live/issues/new/choose) in English or Chinese are welcome.
 
 ## License and acknowledgements
 
-[MIT License](LICENSE). Third-party dependencies retain their own licenses; production packages include their license notices. Thank you to the open-source projects that make editing and rendering possible.
+[MIT License](LICENSE). Third-party dependencies retain their own licenses. Production packages include their license notices. Thank you to the open-source projects that make editing and rendering possible.
 
 ---
 

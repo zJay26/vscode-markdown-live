@@ -18,6 +18,8 @@ await new Promise((resolve,reject)=>{portProbe.once('error',reject);portProbe.li
 const port=portProbe.address().port;
 await new Promise((resolve,reject)=>portProbe.close(error=>error?reject(error):resolve()));
 await mkdir(workspace,{recursive:true});
+await mkdir(workspace+'/.vscode',{recursive:true});
+await writeFile(workspace+'/.vscode/settings.json', JSON.stringify({'markdownLive.language':'zh'}));
 await mkdir('artifacts',{recursive:true});
 await rm(`${workspace}/ui-finish.signal`,{force:true});
 await build({entryPoints:['tests/host/ui-suite.ts'],bundle:true,platform:'node',format:'cjs',external:['vscode'],outfile:'dist/ui-tests.cjs'});
@@ -38,7 +40,7 @@ try{
   let titleActions=[];
   for(let i=0;i<80;i++){
     for(const candidate of browser.contexts()[0].pages()){
-      const action=candidate.getByRole('button',{name:/^Markdown Live: 打开可视化编辑(?:\s|$)/});
+      const action=candidate.getByRole('button',{name:/^Markdown Live: (?:打开可视化编辑|Open Visual Editor)(?:\s|$)/});
       if(await action.isVisible().catch(()=>false)){
         const toolbar=action.locator('xpath=ancestor::ul[1]');
         titleActions=await toolbar.locator('[role="button"]').evaluateAll(buttons=>buttons.filter(button=>button.getClientRects().length).map(button=>({label:button.getAttribute('aria-label'),icon:getComputedStyle(button).backgroundImage})));
@@ -113,7 +115,9 @@ try{
   await expect(outlineFilter).toHaveValue('');
   await frame.locator('#headings').getByRole('button',{name:'安装后验证',exact:true}).click();
   await frame.evaluate(async()=>{const canvas=document.createElement('canvas');canvas.width=48;canvas.height=24;const context=canvas.getContext('2d');context.fillStyle='#366baf';context.fillRect(0,0,48,24);const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));const data=new DataTransfer();data.items.add(new File([blob],'截图测试.png',{type:'image/png'}));document.querySelector('.markdown-content').dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));});
-  await frame.locator('.image-node img').waitFor();await frame.waitForFunction(()=>document.querySelector('.image-node img')?.naturalWidth>0);await page.keyboard.press('Control+s');
+  await page.keyboard.press('Control+s');
+  await frame.locator('.image-node img').waitFor();await frame.waitForFunction(()=>document.querySelector('.image-node img')?.naturalWidth>0);
+  await expect.poll(async () => await readFile(workspace+'/界面验证.md','utf8')).toContain('assets/');
   await frame.locator('#sync-state').getByText('已保存',{exact:true}).waitFor();
   await expect(frame.locator('#notice')).not.toContainText('尚未保存');
   await page.screenshot({path:`artifacts/vscode-${remote?'wsl-':''}installed.png`});

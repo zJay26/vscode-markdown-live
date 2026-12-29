@@ -1,0 +1,13 @@
+.markdown-content .tableWrapper { max-width: 100%; overflow-x: auto; margin: 1.3em 0; }
+.markdown-content .tableWrapper table { margin: 0; }
+.markdown-content .tableWrapper.sizing-column :is(td, th, p) { cursor: col-resize; }
+#table-more { color: var(--accent); letter-spacing: .08em; }
+#table-actions {
+  margin: 0; inset: auto; padding: 5px; border: 1px solid var(--line);
+  border-radius: 8px; color: var(--text); background: var(--raised);
+  max-height: calc(100vh - 100px); max-width: calc(100vw - 12px);
+  overflow: auto; font-size: 12px; box-shadow: 0 5px 20px #0002;
+}
+#table-actions:popover-open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+#table-actions button { text-align: left; padding: 6px 12px; }
+#table-actions button[data-table-action="clear"]:enabled { color: var(--vscode-errorForeground, #be2f24); }

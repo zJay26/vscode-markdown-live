@@ -1,18 +1,22 @@
 export interface Edit { from: number; to: number; text: string }
-export interface Settings { fontSize: number; lineHeight: number; contentWidth: number; assetsDirectory: string }
+export interface Settings { fontSize: number; lineHeight: number; contentWidth: number; assetsDirectory: string; remoteImages?: 'https' | 'ask' | 'never'; language?: 'en' | 'zh'; historyAck?: boolean; focusShortcut?: boolean }
 export type ClientMessage =
   | { type: 'ready' }
   | { type: 'edit'; id: string; version: number; edits: Edit[] }
   | { type: 'source'; offset: number }
-  | { type: 'undo' | 'redo' | 'save' }
-  | { type: 'image'; id: string; name: string; bytes: number[] }
-  | { type: 'resolveImages'; paths: string[] }
+  | { type: 'undo' | 'redo'; id?: string }
+  | { type: 'save' }
+  | { type: 'image'; id: string; name: string; bytes: ArrayBuffer | number[] }
+  | { type: 'resolveImages'; paths: string[]; approved?: boolean }
   | { type: 'openLink'; href: string }
   | { type: 'copy'; text: string }
   | { type: 'recover'; id: string; text: string };
 export type HostMessage =
-  | { type: 'document'; text: string; version: number; settings: Settings; name: string; dirty: boolean }
-  | { type: 'ack'; id: string; version: number; text: string; dirty: boolean }
+  | { type: 'document'; text: string; version: number; settings: Settings; name: string; dirty: boolean; baseVersion?: number; changes?: Edit[][] }
+  | { type: 'ack'; id: string; version: number; text?: string; dirty: boolean; changes?: Edit[][] }
+  | { type: 'requestSource' }
+  | { type: 'command'; action: string; text?: string }
+  | { type: 'historyDone'; id: string; text: string; version: number; dirty: boolean; success: boolean }
   | { type: 'conflict'; id: string; text: string; version: number; dirty: boolean; reason: string }
   | { type: 'recovered'; id: string; error?: string }
   | { type: 'image'; id: string; path?: string; error?: string }
@@ -22,10 +26,13 @@ export type HostMessage =
   | { type: 'error'; message: string };
 
 export function validatedEdits(source: string, edits: Edit[]): Edit[] {
+  return validatedRanges(source.length, edits);
+}
+export function validatedRanges(length: number, edits: Edit[]): Edit[] {
   const sorted = [...edits].sort((a, b) => a.from - b.from);
   let end = 0;
   for (const e of sorted) {
-    if (!Number.isInteger(e.from) || !Number.isInteger(e.to) || e.from < end || e.to < e.from || e.to > source.length || typeof e.text !== 'string') throw new Error('无效或重叠的文本修改');
+    if (!Number.isInteger(e.from) || !Number.isInteger(e.to) || e.from < end || e.to < e.from || e.to > length || typeof e.text !== 'string') throw new Error('无效或重叠的文本修改');
     end = e.to;
   }
   return sorted;
@@ -54,16 +61,41 @@ export function minimalEdit(before: string, after: string): Edit[] {
   if (splitsPair(before, a) || splitsPair(after, b)) { a++; b++; }
   return [{ from, to: a, text: after.slice(from, b) }];
 }
+/**
+ * Local and remote ranges are both relative to the original version. Walk
+ * non-overlapping ranges in source order so a formatter touching thousands of
+ * lines does not turn a bulk replacement into a quadratic scan. Keep caller
+ * order in the result, including for multiple insertions at the same offset.
+ */
 export function rebaseEdits(edits: Edit[], remote: Edit[]): Edit[] | null {
   const result = edits.map(e => ({ ...e }));
-  for (const change of [...remote].sort((a,b) => b.from-a.from)) {
-    for (const local of result) {
+  const ordered = [...remote].sort((a, b) => a.from - b.from || a.to - b.to);
+  let cursor = 0, delta = 0;
+  for (const local of [...result].sort((a, b) => a.from - b.from || a.to - b.to)) {
+    while (cursor < ordered.length) {
+      const change = ordered[cursor];
+      // A replacement ending at our start is disjoint. An insertion at
+      // our start has ambiguous ordering and must be reconciled explicitly.
       if (change.to < local.from || (change.to === local.from && change.from !== change.to)) {
-        const delta = change.text.length - (change.to - change.from); local.from += delta; local.to += delta;
+        delta += change.text.length - (change.to - change.from);
+        cursor++;
       } else if (change.from > local.to || (change.from === local.to && local.from !== local.to)) {
-        // Disjoint edit after the local range.
+        break;
       } else return null;
     }
+    local.from += delta;
+    local.to += delta;
   }
   return result;
+}
+
+/** Every batch is expressed in the coordinates of the preceding version. */
+export function rebaseThrough(edits: Edit[], changes: Edit[][]): Edit[] | null {
+  let current = edits;
+  for (const batch of changes) {
+    const next = rebaseEdits(current, batch);
+    if (!next) return null;
+    current = next;
+  }
+  return current;
 }

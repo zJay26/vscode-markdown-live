@@ -34,7 +34,7 @@
 
 ![打开 Markdown Live 并直接写作，通过大纲编辑公式和图表，最后修改局部源码](https://raw.githubusercontent.com/zJay26/vscode-markdown-live/7e94a52aaf138b08d8cfe054d6707924a97b604c/docs/demo/overview.gif)
 
-<sub>开场为仿 VS Code 源码界面，后续使用真实编辑器的浏览器预览与[公开示例文档](docs/demo/sample.md)。大纲在编辑器场景中始终展开；演示节奏经过编排，不包含个人文件。制作方式见[素材说明](docs/demo/README.md)，功能验证范围见[验证记录](VALIDATION.md)。</sub>
+<sub>开场为仿 VS Code 源码界面，后续使用真实编辑器的浏览器预览与[公开示例文档](docs/demo/sample.md)。演示使用中文界面，节奏经过编排，不包含个人文件。制作方式见[素材说明](docs/demo/README.md)，功能验证范围见[验证记录](VALIDATION.md)。</sub>
 
 <details>
 <summary>明暗主题静态预览</summary>
@@ -45,54 +45,55 @@
   <img src="https://raw.githubusercontent.com/zJay26/vscode-markdown-live/main/docs/images/editor-light.png" alt="Markdown Live 静态预览：正文选区、大纲、公式、表格与任务清单" />
 </picture>
 
-<sub>静态截图来自 0.2.4，展示当时的图标与界面。当前图标已更新为保留原设计元素的 01 平面细化版，见页首。</sub>
+<sub>截图来自独立浏览器预览。另见[局部源码示例](docs/images/inline-source.png)和[截图说明](docs/images/README.md)。</sub>
 
 </details>
 
 ## 三步开始写作
 
-1. 在 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay) 安装，或在 VS Code 扩展面板搜索 `@id:zJay.markdown-live-zjay`。
-2. 打开 `.md` / `.markdown` 文件，点击标题栏蓝色 **Z／MD** 图标，或在源码编辑器中按 **Ctrl+Shift+V**。
-3. 点击正文开始编辑，用 **Ctrl+S** 保存。需要调整格式时，选中文字或使用顶部工具栏。
+1. 从 [Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay) 安装，或在 VS Code 扩展面板搜索 `@id:zJay.markdown-live-zjay`。
+2. 打开 `.md` 或 `.markdown` 文件，点击标题栏的蓝色 **Z／MD** 图标，或在源码编辑器中按 **Ctrl+Shift+V**。
+3. 点击正文开始编辑，选中文字即可排版。按 **Ctrl+S** 保存。
 
-也可以在终端安装：
+也可以用终端安装，或从 [GitHub Releases](https://github.com/zJay26/vscode-markdown-live/releases/latest) 下载 VSIX。
 
 ```sh
 code --install-extension zJay.markdown-live-zjay
 ```
 
-Windows 与 Remote WSL 均可使用；WSL 窗口需在对应环境安装扩展。插件不会自动修改默认编辑器关联，内置侧边预览仍可用 `Ctrl+K V` 打开。macOS 快捷键使用 `⌘` 代替 `Ctrl`，实际宿主验证范围以 [VALIDATION.md](VALIDATION.md) 为准。
+界面默认跟随 VS Code 显示语言。将 `markdownLive.language` 设为 `zh` 或 `en` 可指定中文或英文。macOS 使用 `⌘` 代替 `Ctrl`。在 Remote WSL 窗口中，请将扩展安装到对应环境。
 
-> **从旧本地版迁移：** `markdown-live-local.markdown-live` 与商店版是不同扩展。安装新版后，请禁用或卸载旧版，避免入口重复。Markdown 文件、图片和 `markdownLive.*` 设置无需转换。详见[安装与使用](docs/usage.md)。
-
-最新公开版本以 [Marketplace 页面](https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay) 为准，源码版本见 [package.json](package.json)。[GitHub Releases](https://github.com/zJay26/vscode-markdown-live/releases/latest) 目前保留历史 **0.2.0**；获取当前版本请优先使用商店，或[从源码构建 VSIX](docs/development.md)。
+扩展保留现有的默认编辑器关联。若希望继续用 `Ctrl+Shift+V` 打开内置预览，将 `markdownLive.usePreviewShortcut` 设为 `false`。内置侧边预览仍可用 `Ctrl+K` 再按 `V` 打开。
 
 ## 常用写作能力
 
 | 你想做的事 | Markdown Live 的方式 |
 | --- | --- |
-| **直接写、直接改** | 正文、标题、列表、引用、任务清单；选区工具栏与 `/` 插入菜单 |
-| **按需查看源码** | 段落内展开 CodeMirror，或定位到原生 Markdown 编辑器 |
-| **整理技术笔记** | KaTeX 公式、Mermaid 图表、GFM 表格、脚注，以及 Pandoc Figure / Caption 容器 |
-| **放入图片** | 粘贴截图或拖入图片，自动写入文档旁的资源目录并插入相对路径 |
-| **在长文中移动** | 章节大纲、全文查找替换、专注模式、字词统计与阅读进度 |
-| **调整阅读尺寸** | `Ctrl` + 滚轮缩放正文至 50%–200%，工具栏保持原大小 |
-| **继续原有工作流** | VS Code 原生保存与撤销；外部修改同步，重叠冲突保留待恢复草稿 |
+| **直接写、直接改** | 使用选区工具栏排版，空段落输入 `/` 插入标题、列表、引用、表格或脚注 |
+| **只改一处源码** | 按 `Ctrl+Shift+M` 展开当前块，按 `Esc` 返回对应文字。也可在原生编辑器中打开对应源码 |
+| **整理表格** | 从电子表格粘贴 TSV，框选并复制单元格，移动行列。拖动列宽仅改变显示 |
+| **编写代码示例** | 在代码块中切换语言、查看语法高亮和行号，折叠或复制代码 |
+| **编辑公式与图表** | 点击 KaTeX 公式输入 LaTeX，使用命令补全和模板。点击 Mermaid 图表修改源码 |
+| **插入图片** | 粘贴截图或拖入图片，写入文档旁的资源目录后插入相对路径 |
+| **查找与替换** | `Ctrl+F` / `Ctrl+H` 查找可见文本，默认包含代码块。自动跳过跨越不同格式或链接边界的替换 |
+| **阅读长文** | `Ctrl+Shift+O` 筛选大纲，`Ctrl` + 滚轮缩放正文至 50%–200%。底部显示阅读进度、字词统计和任务进度 |
 
-完整操作、快捷键和四项配置见[使用指南](docs/usage.md)。
+使用命令面板搜索 `Markdown Live`，选择按 Markdown 粘贴、粘贴为纯文本、粘贴为表格，或切换专注模式。需要用 `Ctrl+Shift+F` 切换专注模式时，请启用 `markdownLive.focusShortcut`。
+
+[使用指南](docs/usage.md) 列出了全部设置、快捷键、旧本地版迁移和冲突处理步骤。
 
 ## 文件仍由你掌握
 
-- **普通 Markdown**：不引入专有文档格式。局部文本补丁尽量保留未编辑部分的标记、空行、注释、引用定义和换行格式。
-- **编辑可离线**：字体、脚本、公式与图表渲染库随扩展打包。文档引用的远程图片仍需要网络。
-- **图片放在文档旁**：默认保存到 `assets/<文档名>/`；Remote WSL 中写入 WSL 文件系统。
-- **冲突保留草稿**：非重叠修改尝试合并，重叠时停止提交，并提供比较与恢复入口。
+- **普通 Markdown**　常规文字输入会优先更新当前块，尽量保留未编辑部分的标记、空行、注释、引用定义和换行格式。结构变化时可能采用标准 Markdown 排版。
+- **保存与撤销**　使用 VS Code 的文档与撤销历史。外部修改会尝试按实际范围合并。若范围重叠或无法安全定位，编辑器会暂停提交并提供草稿比较入口。
+- **图片与隐私**　新图片默认保存在 `assets/<文档名>/`。受信任工作区默认自动加载 HTTPS 图片。将 `markdownLive.remoteImages` 设为 `ask` 可逐张点击加载，设为 `never` 可禁止远程图片。
+- **离线编辑**　字体、脚本、公式与图表渲染库随扩展打包。VS Code 受限模式下禁用远程图片、图片导入和外部链接打开。
 
 ## 当前边界
 
-Markdown Live 面向笔记、技术文档和研究记录。表格遵循 Markdown 的结构，不支持合并单元格；不提供 PDF / Word 导出、BibTeX / Zotero 集成、图表拖拽设计。Pandoc 容器支持内容编辑及 Figure / Caption 排版，不读取 Word 模板样式。
+表格遵循 GFM 结构，不支持合并单元格或单元格内硬换行。Pandoc 容器支持内容编辑及 Figure / Caption 排版，不读取 Word 模板样式。目前不提供 PDF / Word 导出、BibTeX / Zotero 集成或图表拖拽设计。
 
-自动化验证记录见 [VALIDATION.md](VALIDATION.md)。实体中文输入法验收仍待完成；Windows 与 Remote WSL 的已验证版本和范围分别记录。
+不同系统、Remote WSL 和实体中文输入法的验证范围见 [VALIDATION.md](VALIDATION.md)。
 
 ## 开发与参与
 
@@ -105,16 +106,16 @@ npm ci
 npm run dev
 ```
 
-`npm run dev` 打开独立浏览器预览；它使用浏览器本地存储，不写入工作区文件。完整构建、测试和 VSIX 打包方法见[开发指南](docs/development.md)。
+独立预览使用浏览器本地存储，不写入工作区文件。`npm test` 运行核心回归，`npm run benchmark` 测量文档更新与宿主合并。浏览器、真实宿主和安装包的测试方法见[开发指南](docs/development.md)。
 
 **TypeScript · VS Code Custom Editor · Milkdown / ProseMirror · CodeMirror 6 · KaTeX · Mermaid**
 
 | 文档 | 内容 |
 | --- | --- |
-| [使用指南](docs/usage.md) | 安装、迁移、快捷键、兼容范围与配置 |
-| [开发指南](docs/development.md) | 本地开发、构建、测试和项目结构 |
-| [发布与更新](docs/releasing.md) | 提交推送、发布商店版本与本地更新 |
-| [贡献指南](CONTRIBUTING.md) | 提交问题、参与修改与验证要求 |
+| [使用指南](docs/usage.md) | 安装、快捷键、兼容范围与配置 |
+| [开发指南](docs/development.md) | 构建、测试、性能基准和项目结构 |
+| [发布与更新](docs/releasing.md) | GitHub Release、商店发布与本地更新 |
+| [贡献指南](CONTRIBUTING.md) | 反馈问题、参与修改与验证要求 |
 | [验证记录](VALIDATION.md) | 已执行的检查、环境和未验证部分 |
 | [更新记录](CHANGELOG.md) | 每个版本的变化 |
 

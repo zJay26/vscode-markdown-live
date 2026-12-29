@@ -1,22 +1,30 @@
+import { searchHighlight } from './search-highlight';
+import { tableTools } from './table-tools';
 import { EditorState, Plugin, PluginKey, TextSelection, NodeSelection, type Transaction } from '@milkdown/kit/prose/state';
 import { EditorView, Decoration, DecorationSet } from '@milkdown/kit/prose/view';
-import { Slice } from '@milkdown/kit/prose/model';
+import { ImageResources } from './images';
+import { paste, type PasteMode } from './paste';
+import { t, setLanguage } from './i18n';
 import { keymap } from '@milkdown/kit/prose/keymap';
 import { baseKeymap, toggleMark, setBlockType, wrapIn, chainCommands, exitCode } from '@milkdown/kit/prose/commands';
 import { wrapInList, splitListItem, liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
-import { inputRules, wrappingInputRule, textblockTypeInputRule, InputRule } from '@milkdown/kit/prose/inputrules';
+import { inputRules, wrappingInputRule, textblockTypeInputRule } from '@milkdown/kit/prose/inputrules';
 import { gapCursor } from '@milkdown/kit/prose/gapcursor';
 import { dropCursor } from '@milkdown/kit/prose/dropcursor';
 import { tableEditing, goToNextCell, addRowAfter, addColumnAfter, deleteRow, deleteColumn, deleteTable, isInTable } from 'prosemirror-tables';
 import type { EditorView as CMView } from '@codemirror/view';
 import { SourceDocument } from '../core/markdown';
-import { schema, fromSource, toAst } from '../core/schema';
+import { schema, fromSource } from '../core/schema';
 import { searchDocument, pickMatchIndex, type SearchOptions, type SearchMatch } from '../core/search';
 import { documentInfo, textMetrics } from '../core/document-info';
 import { editorShell } from './shell';
-import { minimalEdit, rebaseEdits, applyEdits, type HostMessage, type Settings } from '../shared/protocol';
+import { minimalEdit, rebaseThrough, applyEdits, type Edit, type HostMessage, type Settings } from '../shared/protocol';
 import { send, listen, isStandalone, saveState, loadState, testDocument, testExternal } from './bridge';
 import { FormulaView, CodeView, ImageView, sourceEditor, type ViewActions } from './nodeviews';
+import { snapshotFor, snapshotEdits, trackEdit, isPlainTextEdit, pmToSource, sourceToPm } from '../core/snapshot';
+import { markdownRule, replaceRange, replaceRanges } from './formatting';
+import { codeHighlight } from './code-highlight';
+import { Operations, mapOffset } from './operations';
 import 'katex/dist/katex.min.css';
 import './style.css';
 import './workspace.css';
@@ -35,13 +43,11 @@ let acceptAfterRecovery: string | undefined;
 let composing = false;
 let serial = 0;
 let local: { panel: HTMLElement; cm: CMView; pos: number; size: number; prefix: string; suffix: string; text: string; selection: number } | undefined;
-const afterEdits: ('undo' | 'redo' | 'save')[] = [];
+const operations = new Operations();
 let raf = 0, noticeTimer: ReturnType<typeof setTimeout>;
 let settings: Settings;
 const pendingImages = new Map<string, number>();
-const imageElements = new Map<string, Set<HTMLImageElement>>();
-const imageURLs = new Map<string, string>();
-let imageTimer: ReturnType<typeof setTimeout>;
+const images = new ImageResources();
 let currentMatch = -1;
 let findStartPos = 0;
 let searchComposing = false;
@@ -55,24 +61,20 @@ let wheelZoomDelta = 0, lastZoomWheel = 0;
 let activeHeading: HTMLElement | undefined;
 let scrollFrame = 0;
 let scrollSaveTimer: ReturnType<typeof setTimeout>;
-let textCache: { source: SourceDocument; doc: typeof view.state.doc; text: string; ranges: { from: number; to: number }[] } | undefined;
+
 let searchCache: { doc: typeof view.state.doc; query: string; key: string; result: SearchMatch[] } | undefined;
-const searchOptions: SearchOptions = { caseSensitive: false, wholeWord: false };
+const searchOptions: SearchOptions = { caseSensitive: false, wholeWord: false, includeCode: true };
 const localKey = new PluginKey('local-source');
 const findKey = new PluginKey('find');
 
-function snapshot() {
-  if (textCache?.source === source && textCache.doc === view.state.doc) return textCache;
-  const ranges: { from: number; to: number }[] = [];
-  const text = source.serialize(toAst(view.state.doc), ranges);
-  return textCache = { source, doc: view.state.doc, text, ranges };
-}
+function snapshot() { return snapshotFor(source, view.state.doc); }
 function currentText(): string {
   return local ? local.prefix + local.text + local.suffix : snapshot().text;
 }
-function notify(message: string) { $('notice').textContent = message; $('notice').hidden = false; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => $('notice').hidden = true, 6000); }
-function status(value: string) { $('sync-state').textContent = value; $('sync-state').dataset.state = value === '未保存' ? 'dirty' : value.includes('冲突') ? 'conflict' : value.endsWith('中') ? 'busy' : 'saved'; }
-function idleStatus() { status(isStandalone ? fileDirty ? '仅本次预览' : '预览已保存' : fileDirty ? '未保存' : '已保存'); }
+function english() { return settings?.language === 'en'; }
+function notify(message: string) { $('notice').textContent = t(message); $('notice').hidden = false; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => $('notice').hidden = true, 6000); }
+function status(value: string) { $('sync-state').textContent = t(value); $('sync-state').dataset.state = value === '未保存' ? 'dirty' : value.includes('冲突') ? 'conflict' : value.endsWith('中') ? 'busy' : 'saved'; }
+function idleStatus() { if (operations.importing) return status('保存图片中'); if (operations.history) return status('同步中'); status(isStandalone ? fileDirty ? '仅本次预览' : '预览已保存' : fileDirty ? '未保存' : '已保存'); }
 function persistUI() { saveState({ ui: { outline: !$('outline').hidden, focus: focusMode, zoom: contentZoom }, scroll: $('canvas').scrollTop }); }
 function sizeZoomedContent() {
   $('editor-viewport').style.height = `${$('editor').getBoundingClientRect().height}px`;
@@ -94,38 +96,50 @@ function setContentZoom(value: unknown, pointer?: { x: number; y: number }) {
   canvas.scrollTop += after.top + fraction * after.height - (before.top + fraction * before.height);
   contentZoom = next;
   const control = $('content-zoom'); control.textContent = `${next}%`;
-  control.setAttribute('aria-label', `内容缩放 ${next}%，点击恢复 100%`);
+  control.setAttribute('aria-label', english() ? `Content zoom ${next}%, click to reset to 100%` : `内容缩放 ${next}%，点击恢复 100%`);
   persistUI(); scheduleUI();
 }
 function setFocusMode(enabled: boolean) {
   focusMode = enabled; document.body.classList.toggle('focus-mode', enabled);
   document.querySelector('[data-action="focus"]')!.setAttribute('aria-pressed', String(enabled));
-  $('focus-label').textContent = enabled ? '退出专注' : '专注'; persistUI(); scheduleUI();
+  $('focus-label').textContent = t(enabled ? '退出专注' : '专注'); persistUI(); scheduleUI();
 }
 function flush() {
   if (!view || composing || conflictDraft !== undefined) return;
-  const text = currentText();
-  if (inFlight) {
-    saveState({ draft: text, base: confirmed, pending: true, version, scroll: $('canvas').scrollTop });
+  const latest = currentText();
+  const checkpoint = operations.first;
+  const text = checkpoint?.text ?? latest;
+  if (inFlight || operations.history || latest !== confirmed || text !== confirmed) {
+    // Preserve all later input, even an empty draft while reverting an in-flight edit.
+    saveState({ draft: latest, base: confirmed.length < 65536 ? confirmed : undefined, pending: true, version, scroll: $('canvas').scrollTop });
+  }
+  if (inFlight || operations.history) return;
+  if (text !== confirmed) {
+    const edits = local || checkpoint ? minimalEdit(confirmed, text) : snapshotEdits(source, view.state.doc, confirmed);
+    inFlight = { id: String(++serial), text };
+    status('同步中');
+    send({ type: 'edit', id: inFlight.id, version, edits });
     return;
   }
-  const edits = minimalEdit(confirmed, text);
-  if (!edits.length) {
-    if (loadState()?.draft !== undefined) saveState({ draft: undefined, base: undefined, pending: false, version });
-    idleStatus();
-    for (const type of afterEdits.splice(0)) {
-      if (type === 'save') status('保存中');
-      send({ type });
+  if (latest === confirmed && loadState()?.draft !== undefined)
+    saveState({ draft: undefined, base: undefined, pending: false, version });
+  idleStatus();
+  while (operations.first?.text === confirmed) {
+    const {type} = operations.shift()!;
+    if (type === 'save') status('保存中');
+    else if (settings.historyAck) {
+      operations.history = { id: String(++serial), text: confirmed };
+      status('同步中');
+      send({type, id: operations.history.id});
+      return;
     }
-    return;
+    send({type});
   }
-  saveState({ draft: text, base: confirmed, pending: true, version, scroll: $('canvas').scrollTop });
-  inFlight = { id: `${++serial}`, text }; status('同步中');
-  send({ type: 'edit', id: inFlight.id, version, edits });
+  if (operations.first || latest !== confirmed) flush();
 }
 function afterSync(type: 'undo' | 'redo' | 'save') {
   if (conflictDraft !== undefined) { notify('请先比较并处理文档冲突。'); return; }
-  afterEdits.push(type); flush();
+  operations.push(type, currentText()); flush();
 }
 function history(redo: boolean) { if (local) closeSource(); afterSync(redo ? 'redo' : 'undo'); }
 function uniqueIds(tr: Transaction) {
@@ -134,12 +148,13 @@ function uniqueIds(tr: Transaction) {
 }
 function dispatch(tr: Transaction) {
   if (conflictDraft !== undefined && tr.docChanged) return;
-  if (tr.docChanged) uniqueIds(tr);
+  if (tr.docChanged && !isPlainTextEdit(tr)) uniqueIds(tr);
   const fromFind = !!tr.getMeta(findKey);
   const prevActiveFrom = !fromFind && tr.docChanged && !$('find-bar').hidden && currentMatch >= 0
     ? docMatches(view.state.doc)[currentMatch]?.from
     : undefined;
   const nextState = view.state.apply(tr);
+  if (tr.docChanged) trackEdit(source, tr, nextState.doc);
   if (!fromFind) {
     if (tr.docChanged && !$('find-bar').hidden) {
       const nextAll = docMatches(nextState.doc);
@@ -181,55 +196,29 @@ function readDOMSelection() {
     } catch { /* Separate node-view selections belong to their own editor. */ }
   }
 }
-function markdownRule(regexp: RegExp, mark: string) {
-  return new InputRule(regexp, (state, match, start, end) => state.tr.replaceWith(start, end, schema.text(match[1], [schema.marks[mark].create()])));
-}
+
 function docMatches(doc = view.state.doc): SearchMatch[] {
   const query = $<HTMLInputElement>('search').value;
   if (!query) return [];
-  const key = `${searchOptions.caseSensitive ? 1 : 0}:${searchOptions.wholeWord ? 1 : 0}`;
+  const key = `${searchOptions.caseSensitive ? 1 : 0}:${searchOptions.wholeWord ? 1 : 0}:${searchOptions.includeCode ? 1 : 0}`;
   if (!searchCache || searchCache.doc !== doc || searchCache.query !== query || searchCache.key !== key) {
     searchCache = { doc, query, key, result: searchDocument(doc, query, searchOptions) };
   }
   return searchCache.result;
 }
-function searchPlugin() {
-  let cachedDoc: typeof view.state.doc | undefined, cachedKey = '', cached = DecorationSet.empty;
-  return new Plugin({ key: findKey, props: { decorations: state => {
-    const query = $<HTMLInputElement>('search').value;
-    const hidden = $('find-bar').hidden;
-    const active = currentMatch;
-    const key = `${hidden ? 0 : 1}:${active}:${searchOptions.caseSensitive ? 1 : 0}:${searchOptions.wholeWord ? 1 : 0}:${query}`;
-    if (cachedDoc === state.doc && key === cachedKey) return cached;
-    cachedDoc = state.doc; cachedKey = key;
-    if (hidden || !query) return cached = DecorationSet.empty;
-    const all = docMatches(state.doc);
-    if (!all.length) return cached = DecorationSet.empty;
-    const maxDecos = 2000;
-    const center = active >= 0 ? Math.min(active, all.length - 1) : 0;
-    const start = all.length <= maxDecos ? 0 : Math.max(0, Math.min(all.length - maxDecos, center - (maxDecos >> 1)));
-    const end = Math.min(all.length, start + maxDecos);
-    const decorations: Decoration[] = [];
-    for (let i = start; i < end; i++) {
-      const m = all[i];
-      decorations.push(Decoration.inline(m.from, m.to, { class: i === active ? 'search-match search-match-current' : 'search-match' }));
-    }
-    return cached = DecorationSet.create(state.doc, decorations);
-  } } });
-}
 function plugins() {
   return [
     new Plugin({ key: localKey, props: { decorations: state => local ? DecorationSet.create(state.doc, [Decoration.node(local.pos, local.pos + local.size, { class: 'source-hidden' }), Decoration.widget(local.pos, local.panel, { key: 'source-panel', side: -1, stopEvent: () => true, ignoreSelection: true })]) : DecorationSet.empty } }),
-    searchPlugin(),
+    searchHighlight(findKey, doc => $('find-bar').hidden ? [] : docMatches(doc), () => currentMatch), codeHighlight(),
     keymap({
       'Mod-z': () => { history(false); return true; }, 'Mod-Shift-z': () => { history(true); return true; }, 'Mod-y': () => { history(true); return true; },
       'Mod-s': () => { afterSync('save'); return true; },
       'Mod-b': toggleMark(schema.marks.strong), 'Mod-i': toggleMark(schema.marks.em), 'Mod-`': toggleMark(schema.marks.code),
       'Mod-k': () => { void editLink(); return true; }, 'Mod-f': () => { action('find'); return true; }, 'Mod-h': () => { action('find-replace'); return true; },
-      'Mod-Shift-f': () => { action('focus'); return true; }, 'Mod-Shift-o': () => { action('outline'); return true; },
+      'Mod-Shift-f': () => { if (settings.focusShortcut === false) return false; action('focus'); return true; }, 'Mod-Shift-o': () => { action('outline'); return true; },
       'Mod-Shift-m': () => { openSource(); return true; },
       'Enter': splitListItem(schema.nodes.list_item),
-      'Shift-Enter': (state, dispatch) => { dispatch?.(state.tr.replaceSelectionWith(schema.nodes.hard_break.create()).scrollIntoView()); return true; },
+      'Shift-Enter': (state, dispatch) => { if (isInTable(state)) { notify('Markdown 表格不支持单元格内硬换行。'); return true; } dispatch?.(state.tr.replaceSelectionWith(schema.nodes.hard_break.create()).scrollIntoView()); return true; },
       'Tab': chainCommands(goToNextCell(1), sinkListItem(schema.nodes.list_item), (state, dispatch) => { if (state.selection.$from.parent.type === schema.nodes.code_block) { dispatch?.(state.tr.insertText('  ')); return true; } return false; }),
       'Shift-Tab': chainCommands(goToNextCell(-1), liftListItem(schema.nodes.list_item)),
       'Mod-Enter': chainCommands(exitCode, (state, dispatch) => { const end = state.selection.$from.depth ? state.selection.$from.end(1) + 1 : state.doc.content.size; const tr = state.tr.insert(end, schema.nodes.paragraph.create()); dispatch?.(tr.setSelection(TextSelection.create(tr.doc,end+1)).scrollIntoView()); return true; }),
@@ -246,27 +235,25 @@ function plugins() {
       markdownRule(/\*\*([^*]+)\*\*$/, 'strong'), markdownRule(/(?<!\*)\*([^*]+)\*$/, 'em'), markdownRule(/`([^`]+)`$/, 'code'),
       markdownRule(/~~([^~]+)~~$/, 'strike'),
     ] }),
-    keymap(baseKeymap), tableEditing(), gapCursor(), dropCursor(),
+    tableTools(actions.copy), keymap(baseKeymap), tableEditing(), gapCursor(), dropCursor(),
   ];
 }
 const actions: ViewActions = {
   image: pos => void editImage(pos), history,
   copy: text => send({ type: 'copy', text }),
-  resolve: (path, image) => {
-    if (/^data:image\//i.test(path)) { image.src = path; return; }
-    if (imageURLs.has(path)) { const url = imageURLs.get(path); if (url) image.src = url; return; }
-    if (!imageElements.has(path)) imageElements.set(path, new Set()); imageElements.get(path)!.add(image);
-    clearTimeout(imageTimer); imageTimer = setTimeout(() => {
-      const paths = [...imageElements.keys()];
-      for (let i = 0; i < paths.length; i += 1000) send({ type: 'resolveImages', paths: paths.slice(i, i + 1000) });
-    }, 20);
-  },
+  resolve: (path, image) => images.resolve(path, image),
 };
+// Capture nested source and formula editors as well as ordinary text input.
+$('editor').addEventListener('compositionstart', () => { composing = true; }, true);
+$('editor').addEventListener('compositionend', () => {
+  composing = false;
+  setTimeout(() => { if (!composing) { flush(); applyPendingRemote(); } }, 0);
+}, true);
 function initialize(text: string) {
   source = new SourceDocument(text); const doc = fromSource(source);
   view = new EditorView($('editor'), {
     state: EditorState.create({ schema, doc, plugins: plugins() }), dispatchTransaction: dispatch,
-    attributes: { class: 'markdown-content', spellcheck: 'false', 'aria-label': 'Markdown 可视化编辑区', role: 'textbox', 'aria-multiline': 'true' },
+    attributes: { class: 'markdown-content', spellcheck: 'false', 'aria-label': t('Markdown 可视化编辑区'), role: 'textbox', 'aria-multiline': 'true' },
     editable: () => !local && conflictDraft === undefined,
     nodeViews: {
       math_block: (n, v, p) => new FormulaView(n, v, p, actions), inline_math: (n, v, p) => new FormulaView(n, v, p, actions),
@@ -274,12 +261,11 @@ function initialize(text: string) {
       image: (n, v, p) => new ImageView(n, v, p, actions),
     },
     handleDOMEvents: {
-      compositionstart: () => { composing = true; return false; },
-      compositionend: () => { composing = false; setTimeout(() => { flush(); if (pendingRemote && !inFlight) { const p = pendingRemote; pendingRemote = undefined; receive(p); } }, 0); return false; },
       keydown: (_view, e) => {
         // Native selectionchange is asynchronous in Chromium. Read the current
         // DOM selection before handling another rapid key to avoid using an old caret.
         readDOMSelection();
+        if (e.isComposing || composing || e.keyCode === 229) return false;
         if (!$('insert-menu').hidden && ['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) {
           const buttons = [...$('insert-menu').querySelectorAll('button')]; const idx = buttons.findIndex(b => b === document.activeElement);
           if (e.key === 'Enter') (buttons[Math.max(0, idx)])?.click(); else buttons[(idx + (e.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus();
@@ -311,12 +297,7 @@ function initialize(text: string) {
     handlePaste: (_view, event) => {
       const files = [...(event.clipboardData?.files ?? [])].filter(f => f.type.startsWith('image/'));
       if (files.length) { event.preventDefault(); void importImages(files); return true; }
-      const plain = event.clipboardData?.getData('text/plain');
-      if (plain && !event.clipboardData?.getData('text/html') && /(^#{1,6} |\n\n|^```|^[-*] )/m.test(plain)) {
-        const parsed = fromSource(new SourceDocument(plain)); const content = clearIds(parsed);
-        view.dispatch(view.state.tr.replaceSelection(new Slice(content.content, 0, 0)).scrollIntoView()); return true;
-      }
-      return false;
+      return pasteContent(event.clipboardData?.getData('text/plain') ?? '', event.clipboardData?.getData('text/html') ?? '');
     },
     handleDrop: (_view, event) => {
       const files = [...(event.dataTransfer?.files ?? [])].filter(f => f.type.startsWith('image/'));
@@ -328,25 +309,47 @@ function initialize(text: string) {
   if (import.meta.env.DEV) window.markdownLiveTest = { getText: currentText, getConfirmed: () => confirmed, setDocument: testDocument, external: testExternal, view, source: () => source, flush };
   scheduleUI();
 }
-function clearIds(node: import('@milkdown/kit/prose/model').Node): import('@milkdown/kit/prose/model').Node {
-  if (node.isText) return node;
-  const children: import('@milkdown/kit/prose/model').Node[] = []; node.forEach(c => children.push(clearIds(c)));
-  return node.type.create({ ...node.attrs, ...(Object.hasOwn(node.attrs, 'sid') ? { sid: null } : {}) }, children, node.marks);
+function pasteContent(text: string, html = '', mode: PasteMode = 'auto') {
+  if (local || composing || conflictDraft !== undefined) {
+    notify('请先返回正文，再执行粘贴。');
+    return true;
+  }
+  try { return paste(view, text, html, mode); }
+  catch (error) {
+    notify(error instanceof Error ? error.message : '无法粘贴，请检查剪贴板内容。');
+    return true;
+  }
 }
-function updateDocument(text: string, selection?: number) {
+function updateDocument(text: string, selection?: number, changes?: Edit[][]) {
   const scroll = $('canvas').scrollTop;
-  const oldSelection = selection ?? view.state.selection.from;
+  const before = snapshot();
+  const oldSelection = view.state.selection;
+  const mapping = changes ?? [minimalEdit(before.text, text)];
   source = new SourceDocument(text); const doc = fromSource(source);
   const start = view.state.doc.content.findDiffStart(doc.content);
   let tr = view.state.tr;
   if (start !== null) {
     const ends = view.state.doc.content.findDiffEnd(doc.content)!;
     let a = ends.a, b = ends.b; const overlap = start - Math.min(a, b); if (overlap > 0) { a += overlap; b += overlap; }
-    try { tr = tr.replace(start, a, doc.slice(start, b)); } catch { tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content); }
-    const pos = Math.min(selection === undefined ? tr.mapping.map(oldSelection) : oldSelection, tr.doc.content.size);
-    tr.setSelection(TextSelection.near(tr.doc.resolve(Math.max(0, pos))));
+    try { tr = tr.replace(start, a, doc.slice(start, b)); } catch { /* Rebuild below if the slice does not fit. */ }
+    if (!tr.doc.eq(doc)) tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content);
+    const after = snapshotFor(source, tr.doc);
+    const moved = (pos: number) => sourceToPm(after, mapOffset(pmToSource(before, pos), mapping));
+    if (selection !== undefined) tr.setSelection(TextSelection.near(tr.doc.resolve(sourceToPm(after, selection))));
+    else {
+      const a = moved(oldSelection.anchor), b = moved(oldSelection.head);
+      tr.setSelection(TextSelection.between(tr.doc.resolve(a), tr.doc.resolve(b)));
+    }
+    for (const [id, pos] of pendingImages) {
+      let offset = pmToSource(before, pos), deleted = false;
+      for (const batch of mapping) {
+        if (batch.some(e => e.from < offset && e.to > offset)) { deleted = true; break; }
+        offset = mapOffset(offset, [batch]);
+      }
+      if (deleted) pendingImages.delete(id);
+      else pendingImages.set(id, sourceToPm(after, offset));
+    }
   }
-  mapImagePositions(tr);
   const nextState = view.state.apply(tr);
   if (!$('find-bar').hidden) {
     const all = docMatches(nextState.doc);
@@ -356,15 +359,47 @@ function updateDocument(text: string, selection?: number) {
 }
 function setConflict(draft: string, reason: string) {
   if (local) closeSource(false);
-  afterEdits.length = 0; acceptAfterRecovery = undefined;
-  conflictDraft = draft; $('conflict').hidden = false; $('conflict-reason').textContent = reason; status('待处理冲突');
+  operations.clear(); acceptAfterRecovery = undefined;
+  conflictDraft = draft; $('conflict').hidden = false; $('conflict-reason').textContent = t(reason); status('待处理冲突');
   saveState({ draft, base: confirmed, pending: true, version }); view.setProps({ editable: () => false });
 }
+function reconcile(before: string, latest: string, changes?: Edit[][]) {
+  if (before === confirmed) return;
+  const edits = latest === before ? [] : changes ? rebaseThrough(minimalEdit(before, latest), changes) : null;
+  if (!edits || !operations.map(before, confirmed, changes)) {
+    setConflict(latest, '修改范围重叠或无法安全定位，草稿已保留。'); return;
+  }
+  if (local) closeSource(false);
+  updateDocument(applyEdits(confirmed, edits), undefined, edits.length ? undefined : changes);
+}
 function receive(message: HostMessage) {
+  if (!message || typeof message !== 'object') return;
+  if (message.type === 'requestSource') { if (view) action('native'); return; }
+  if (message.type === 'command') {
+    if (!view) return;
+    if (message.action === 'pastePlain' || message.action === 'pasteMarkdown' || message.action === 'pasteTable') {
+      pasteContent(message.text ?? '', '', message.action); view.focus(); return;
+    }
+    const commands: Record<string,string> = { sourceBlock:'source', copyMarkdown:'copy-markdown' };
+    action(commands[message.action] ?? message.action); return;
+  }
   if (message.type === 'document') {
     if (view && message.version < version) return;
     fileDirty = message.dirty;
-    settings = message.settings; document.documentElement.style.setProperty('--body-size', `${settings.fontSize}px`); document.documentElement.style.setProperty('--body-leading', `${settings.lineHeight}`); document.documentElement.style.setProperty('--content-width', `${settings.contentWidth}px`); $('document-name').textContent = message.name;
+    const languageChanged = settings?.language !== message.settings.language;
+    settings = message.settings;
+    setLanguage(settings.language ?? 'zh', settings.focusShortcut !== false);
+    if (view && languageChanged) {
+      view.dom.setAttribute('aria-label', t('Markdown 可视化编辑区'));
+      $('focus-label').textContent = t(focusMode ? '退出专注' : '专注');
+      $('mode-label').textContent = t(local ? '段落源码' : '直接编辑 · Markdown');
+      if (conflictDraft !== undefined) status('待处理冲突');
+      else if (inFlight) status('同步中');
+      else idleStatus();
+      outlineDoc = undefined; headingSignature = ''; scheduleUI();
+    }
+    images.configure(settings.remoteImages, view?.dom);
+    document.documentElement.style.setProperty('--body-size', `${settings.fontSize}px`); document.documentElement.style.setProperty('--body-leading', `${settings.lineHeight}`); document.documentElement.style.setProperty('--content-width', `${settings.contentWidth}px`); $('document-name').textContent = message.name;
     if (!view) {
       confirmed = message.text; version = message.version; initialize(message.text); idleStatus();
       const recovered = loadState();
@@ -377,28 +412,41 @@ function receive(message: HostMessage) {
       $('canvas').scrollTop = Number.isFinite(recovered?.scroll) ? Math.max(0, recovered.scroll) : 0;
       persistUI(); return;
     }
-    if (message.text === confirmed && !inFlight && !composing) { version = message.version; if (conflictDraft === undefined) idleStatus(); return; }
-    if (inFlight || composing) { if (!pendingRemote || message.version >= pendingRemote.version) pendingRemote = message; return; }
-    const localText = currentText(), old = confirmed; confirmed = message.text; version = message.version;
-    if (conflictDraft !== undefined) return;
-    if (localText === old) { if (local) closeSource(false); updateDocument(confirmed); idleStatus(); }
-    else {
-      const rebased = rebaseEdits(minimalEdit(old, localText), minimalEdit(old, confirmed));
-      if (!rebased) setConflict(localText, '文件的外部修改与当前编辑重叠，草稿已保留。');
-      else { if (local) closeSource(false); updateDocument(applyEdits(confirmed, rebased)); flush(); }
+    if (inFlight || composing || operations.history) {
+      if (!pendingRemote || message.version >= pendingRemote.version) {
+        if (pendingRemote?.changes && message.baseVersion === pendingRemote.version && message.changes)
+          pendingRemote = { ...message, baseVersion: pendingRemote.baseVersion, changes: [...pendingRemote.changes, ...message.changes] };
+        else if (pendingRemote?.version !== message.version || message.changes) pendingRemote = message;
+        else pendingRemote = {...pendingRemote, dirty:message.dirty};
+      }
+      return;
     }
+    const old = confirmed, priorVersion = version;
+    confirmed = message.text; version = message.version;
+    if (conflictDraft !== undefined) return;
+    if (old === confirmed) { idleStatus(); return; }
+    reconcile(old, currentText(), message.baseVersion === priorVersion ? message.changes : undefined);
+    flush();
   } else if (message.type === 'ack') {
     if (!inFlight || message.id !== inFlight.id) return;
     fileDirty = message.dirty;
-    const sent = inFlight, latest = currentText(); inFlight = undefined;
-    confirmed = message.text; version = message.version;
-    if (message.text !== sent.text) {
-      const rebased = rebaseEdits(minimalEdit(sent.text, latest), minimalEdit(sent.text, message.text));
-      if (!rebased) { setConflict(latest, '同步期间发生重叠修改，草稿已保留。'); applyPendingRemote(); return; }
-      if (local) closeSource(false); updateDocument(applyEdits(message.text, rebased));
-    }
-    applyPendingRemote();
-    flush();
+    const sent = inFlight; inFlight = undefined;
+    confirmed = message.text ?? sent.text; version = message.version;
+    reconcile(sent.text, currentText(), message.changes);
+    applyPendingRemote(); flush();
+  } else if (message.type === 'historyDone') {
+    const pending = operations.history;
+    if (!pending || message.id !== pending.id) return;
+    operations.history = undefined;
+    const latest = currentText();
+    const prior = version;
+    confirmed = message.text; version = message.version; fileDirty = message.dirty;
+    const actual = pendingRemote?.version === version && pendingRemote.baseVersion === prior
+      ? pendingRemote.changes : undefined;
+    // For old hosts without a document event, only map a single undo boundary.
+    const changes = !pendingRemote && version === prior + 1 ? [minimalEdit(pending.text, confirmed)] : actual;
+    reconcile(pending.text, latest, changes);
+    applyPendingRemote(); flush();
   } else if (message.type === 'conflict') {
     if (inFlight?.id !== message.id) return;
     const draft = currentText(); inFlight = undefined; confirmed = message.text; version = message.version;
@@ -413,18 +461,19 @@ function receive(message: HostMessage) {
     view.setProps({ editable: () => !local && conflictDraft === undefined });
     saveState({ base: undefined, draft: undefined, pending: false, version }); idleStatus();
   } else if (message.type === 'images') {
-    for (const [path, url] of Object.entries(message.urls)) { imageURLs.set(path, url); for (const img of imageElements.get(path) ?? []) if (url) img.src = url; imageElements.delete(path); }
+    images.receive(message.urls);
   } else if (message.type === 'image') {
     if (local && message.path && conflictDraft === undefined) closeSource();
     const pos = pendingImages.get(message.id); pendingImages.delete(message.id);
     if (message.error) { notify(message.error); if (!inFlight && conflictDraft === undefined) idleStatus(); }
     else if (message.path) {
       if (pos === undefined || conflictDraft !== undefined) {
-        notify(`图片已保存，请在处理文档修改后插入 ${message.path}`);
+        notify(english() ? `Image saved. Insert ${message.path} after reconciling edits.` : `图片已保存，请在处理文档修改后插入 ${message.path}`);
         if (!inFlight && conflictDraft === undefined) idleStatus();
       }
-      else { view.dispatch(view.state.tr.insert(Math.min(pos, view.state.doc.content.size), schema.nodes.image.create({ src: message.path, alt: '图片' }))); notify('图片已保存，并插入相对路径。'); }
+      else { view.dispatch(view.state.tr.insert(Math.min(pos, view.state.doc.content.size), schema.nodes.image.create({ src: message.path, alt: t('图片') }))); notify('图片已保存，并插入相对路径。'); }
     }
+    finishImage(message.id, !!message.error || pos === undefined || !message.path);
   } else if (message.type === 'saved') {
     fileDirty = message.dirty;
     if (!inFlight && conflictDraft === undefined) idleStatus();
@@ -434,7 +483,7 @@ function receive(message: HostMessage) {
 }
 function applyPendingRemote() {
   const pending = pendingRemote; pendingRemote = undefined;
-  if (pending && pending.version > version) receive(pending);
+  if (pending && pending.version >= version && (pending.version > version || pending.text === confirmed)) receive(pending);
 }
 
 function topLevel(pos = view.state.selection.from) {
@@ -445,26 +494,35 @@ function topLevel(pos = view.state.selection.from) {
 function openSource(pos?: number) {
   if (local) { local.cm.focus(); return; }
   if (conflictDraft !== undefined) return;
-  const block = topLevel(pos), { text, ranges } = snapshot();
-  const { from, to } = ranges[block.index];
+  const block = topLevel(pos), saved = snapshot(), {text} = saved;
+  const { from, to } = saved.range(block.index);
+  const asLocal = (point: number) => text.slice(from, Math.max(from, Math.min(to, pmToSource(saved, point)))).replace(/\r\n/g,'\n').length;
+  const anchor = asLocal(pos ?? view.state.selection.anchor), head = asLocal(pos ?? view.state.selection.head);
   const panel = document.createElement('div'); panel.className = 'source-panel'; panel.contentEditable = 'false';
-  const header = document.createElement('div'); header.className = 'source-heading'; header.textContent = '段落源码';
-  const hint = document.createElement('span'); hint.textContent = 'Esc / Ctrl+Enter 返回排版'; const done = document.createElement('button'); done.textContent = '完成'; done.onclick = () => closeSource(); header.append(hint, done); panel.append(header);
+  const header = document.createElement('div'); header.className = 'source-heading'; header.textContent = t('段落源码');
+  const hint = document.createElement('span'); hint.textContent = t('Esc / Ctrl+Enter 返回排版'); const done = document.createElement('button'); done.textContent = t('完成'); done.onclick = () => closeSource(); header.append(hint, done); panel.append(header);
   const cm = sourceEditor(panel, text.slice(from, to), value => { if (local) { local.text = value.replace(/\n/g, source.eol); flush(); scheduleUI(); } }, () => closeSource(), history);
   local = { panel, cm, pos: block.pos, size: block.node.nodeSize, prefix: text.slice(0, from), suffix: text.slice(to), text: text.slice(from, to), selection: view.state.selection.from };
   view.setProps({ editable: () => !local && conflictDraft === undefined }); view.updateState(view.state.apply(view.state.tr));
-  $('source-handle').hidden = true; $('bubble').hidden = true; $('mode-label').textContent = '段落源码';
+  $('source-handle').hidden = true; $('bubble').hidden = true; $('mode-label').textContent = t('段落源码');
+  cm.dispatch({selection:{anchor, head},scrollIntoView:true});
   cm.focus(); scheduleUI();
 }
 function closeSource(commit = true) {
   if (!local) return;
-  const text = currentText(), selection = local.selection, cm = local.cm; local = undefined;
+  const text = currentText(), selection = sourceOffset(), cm = local.cm; local = undefined;
+  const anchor = selection + cm.state.doc.sliceString(0,cm.state.selection.main.anchor,source.eol).length - cm.state.doc.sliceString(0,cm.state.selection.main.head,source.eol).length;
   cm.destroy(); view.updateState(view.state.apply(view.state.tr));
-  if (commit) { if (text !== snapshot().text) updateDocument(text, selection); flush(); }
-  $('mode-label').textContent = '直接编辑 · Markdown'; view.focus(); scheduleUI();
+  if (commit) {
+    if (text !== snapshot().text) updateDocument(text, selection);
+    const at = (offset: number) => view.state.doc.resolve(sourceToPm(snapshot(),offset));
+    view.dispatch(view.state.tr.setSelection(TextSelection.between(at(anchor), at(selection))));
+    flush();
+  }
+  $('mode-label').textContent = t('直接编辑 · Markdown'); view.focus(); scheduleUI();
 }
-function sourceOffset(pos = view.state.selection.from) {
-  return local ? local.prefix.length : snapshot().ranges[topLevel(pos).index].from;
+function sourceOffset(pos = view.state.selection.head) {
+  return local ? local.prefix.length + local.cm.state.doc.sliceString(0,local.cm.state.selection.main.head,source.eol).length : pmToSource(snapshot(),pos);
 }
 function scheduleUI() { cancelAnimationFrame(raf); raf = requestAnimationFrame(updateUI); }
 function updateUI() {
@@ -476,10 +534,13 @@ function updateUI() {
     outlineDoc = state.doc; lastOutlineFilter = filter;
     updateOutline(filter);
   }
-  $('heading-count').textContent = `${info.headings.length} 节`;
+  $('heading-count').textContent = english() ? `${info.headings.length} sections` : `${info.headings.length} 节`;
   updateActiveHeading();
-  $('document-stats').textContent = `${info.words.toLocaleString()} 字/词 · ${info.characters.toLocaleString()} 字符 · 约 ${info.minutes} 分钟${info.tasks ? ` · ${info.completed}/${info.tasks} 任务` : ''}`;
-  $('selection-stats').textContent = selection.empty || local ? '' : `已选 ${textMetrics(state.doc.textBetween(selection.from, selection.to, '\n')).characters} 字符`;
+  $('document-stats').textContent = english()
+    ? `${info.words.toLocaleString()} words · ${info.characters.toLocaleString()} chars · ~${info.minutes} min${info.tasks ? ` · ${info.completed}/${info.tasks} tasks` : ''}`
+    : `${info.words.toLocaleString()} 字/词 · ${info.characters.toLocaleString()} 字符 · 约 ${info.minutes} 分钟${info.tasks ? ` · ${info.completed}/${info.tasks} 任务` : ''}`;
+  const selected = selection.empty || local ? 0 : textMetrics(state.doc.textBetween(selection.from, selection.to, '\n')).characters;
+  $('selection-stats').textContent = selection.empty || local ? '' : english() ? `${selected} characters selected` : `已选 ${selected} 字符`;
   $('empty-hint').hidden = !!local || !(state.doc.childCount === 1 && state.doc.firstChild?.type === schema.nodes.paragraph && !state.doc.firstChild.content.size);
   const selectedBlock = selection.$from.parent;
   $<HTMLSelectElement>('block-type').value = selectedBlock.type === schema.nodes.heading ? `h${selectedBlock.attrs.level}` : selectedBlock.type.name === 'code_block' ? 'code_block' : 'paragraph';
@@ -510,7 +571,7 @@ function updateOutline(filter: string) {
   for (const { text, level, index } of visible) {
     const button = document.createElement('button');
     button.style.paddingLeft = `${10 + (level - 1) * 12}px`;
-    button.dataset.headingIndex = String(index); button.title = text || '未命名章节';
+    button.dataset.headingIndex = String(index); button.title = text || t('未命名章节');
     const levelTag = document.createElement('span'); levelTag.className = 'heading-level';
     levelTag.textContent = `H${level}`; levelTag.setAttribute('aria-hidden', 'true');
     const label = document.createElement('span'); label.textContent = button.title;
@@ -528,7 +589,7 @@ function updateOutline(filter: string) {
   }
   if (!visible.length) {
     const hint = document.createElement('p'); hint.className = 'empty-hint';
-    hint.textContent = filter ? '没有匹配的章节' : '使用标题组织文档'; headings.append(hint);
+    hint.textContent = t(filter ? '没有匹配的章节' : '使用标题组织文档'); headings.append(hint);
   }
 }
 function updateActiveHeading() {
@@ -556,8 +617,8 @@ function navigateHeading(slug: string) {
   else notify('文档中没有找到这个章节。');
 }
 async function form(title: string, fields: { name: string; label: string; value?: string; required?: boolean }[]): Promise<Record<string,string> | undefined> {
-  const dialog = $<HTMLDialogElement>('form-dialog'); $('form-title').textContent = title; $('form-fields').replaceChildren();
-  for (const field of fields) { const label = document.createElement('label'); label.textContent = field.label; const input = document.createElement('input'); input.name = field.name; input.value = field.value ?? ''; input.required = !!field.required; label.append(input); $('form-fields').append(label); }
+  const dialog = $<HTMLDialogElement>('form-dialog'); $('form-title').textContent = t(title); $('form-fields').replaceChildren();
+  for (const field of fields) { const label = document.createElement('label'); label.textContent = t(field.label); const input = document.createElement('input'); input.name = field.name; input.value = field.value ?? ''; input.required = !!field.required; label.append(input); $('form-fields').append(label); }
   dialog.returnValue = ''; dialog.showModal();
   return new Promise(resolve => dialog.addEventListener('close', () => { const result = dialog.returnValue === 'ok' ? Object.fromEntries(new FormData(dialog.querySelector('form')!).entries()) as Record<string,string> : undefined; resolve(result); }, { once: true }));
 }
@@ -600,12 +661,25 @@ async function editImage(pos?: number) {
   const attrs = { ...node?.attrs, src: values.src, alt: values.alt, title, reference };
   view.dispatch(pos === undefined ? view.state.tr.replaceSelectionWith(schema.nodes.image.create(attrs)) : view.state.tr.setNodeMarkup(pos, undefined, attrs)); view.focus();
 }
+function finishImage(id: string, failed: boolean) {
+  if (operations.imageFinished(id, failed, currentText())) notify('图片导入未完成，请检查内容后重新保存。');
+  flush();
+}
 async function importImages(files: File[]) {
-  for (const file of files) {
-    if (file.size > 25 * 1024 * 1024) { notify('图片不能大于 25 MB。'); continue; }
-    const id = `image-${++serial}`; pendingImages.set(id, view.state.selection.from); status('保存图片中');
-    try { send({ type: 'image', id, name: file.name || 'image.png', bytes: Array.from(new Uint8Array(await file.arrayBuffer())) }); }
-    catch (error: any) { pendingImages.delete(id); notify(error.message); if (!pendingImages.size && !inFlight && conflictDraft === undefined) idleStatus(); }
+  if (conflictDraft !== undefined) return;
+  const jobs = files.map(file => {
+    const id = 'image-' + (++serial);
+    pendingImages.set(id, view.state.selection.from); operations.imageStarted(id);
+    return { file, id };
+  });
+  status('保存图片中');
+  for (const {file,id} of jobs) {
+    try {
+      if (file.size > 25 * 1024 * 1024) throw new Error('图片不能大于 25 MB。');
+      send({ type:'image', id, name:file.name || 'image.png', bytes:await file.arrayBuffer() });
+    } catch (error) {
+      pendingImages.delete(id); notify(error instanceof Error ? error.message : String(error)); finishImage(id, true);
+    }
   }
 }
 const insertions = [
@@ -614,7 +688,7 @@ const insertions = [
 let slashInsert = false;
 function showInsert(slash = false) {
   const menu = $('insert-menu'); slashInsert = slash; menu.replaceChildren();
-  for (const [id, label, key] of insertions) { const button = document.createElement('button'); button.setAttribute('role','menuitem'); const text = document.createElement('span'); text.textContent = label; const hint = document.createElement('kbd'); hint.textContent = key; button.append(text,hint); button.onclick = () => { menu.hidden = true; if (slashInsert && view.state.selection.$from.parent.textContent === '/') view.dispatch(view.state.tr.delete(view.state.selection.from - 1, view.state.selection.from)); void insert(id); }; menu.append(button); }
+  for (const [id, label, key] of insertions) { const button = document.createElement('button'); button.setAttribute('role','menuitem'); const text = document.createElement('span'); text.textContent = english() && id === 'heading' ? 'Heading' : t(label); const hint = document.createElement('kbd'); hint.textContent = t(key); button.append(text,hint); button.onclick = () => { menu.hidden = true; if (slashInsert && view.state.selection.$from.parent.textContent === '/') view.dispatch(view.state.tr.delete(view.state.selection.from - 1, view.state.selection.from)); void insert(id); }; menu.append(button); }
   menu.hidden = false; let left = 160, top = 52;
   if (slash) { const c = view.coordsAtPos(view.state.selection.from); left = c.left; top = c.bottom + 6; }
   menu.style.left = `${Math.min(window.innerWidth - 240, Math.max(8, left))}px`; menu.style.top = `${Math.min(window.innerHeight - 350, Math.max(52, top))}px`;
@@ -636,13 +710,13 @@ async function insert(id: string) {
     case 'image': await editImage(); break;
     case 'math': insertBlock(schema.nodes.math_block.create({ value:'E = mc^2' })); break;
     case 'inline-math': insertBlock(schema.nodes.inline_math.create({ value:'x^2' })); break;
-    case 'mermaid': insertBlock(schema.nodes.code_block.create({ language:'mermaid' }, schema.text('flowchart LR\n  A[开始] --> B[结束]'))); break;
+    case 'mermaid': insertBlock(schema.nodes.code_block.create({ language:'mermaid' }, schema.text(english() ? 'flowchart LR\n  A[Start] --> B[End]' : 'flowchart LR\n  A[开始] --> B[结束]'))); break;
     case 'rule': insertBlock(schema.nodes.horizontal_rule.create()); break;
     case 'footnote': {
       const existing = new Set<string>(); view.state.doc.descendants(n => { if (n.attrs.identifier) existing.add(n.attrs.identifier); });
       let i = 1; while (existing.has(`${i}`)) i++;
       let tr = view.state.tr.replaceSelectionWith(schema.nodes.footnote_ref.create({ identifier:`${i}`, label:`${i}` }));
-      tr = tr.insert(tr.doc.content.size, schema.nodes.footnote_definition.create({ identifier:`${i}`, label:`${i}` }, schema.nodes.paragraph.create(null, schema.text('脚注内容')))); view.dispatch(tr); view.focus(); break;
+      tr = tr.insert(tr.doc.content.size, schema.nodes.footnote_definition.create({ identifier:`${i}`, label:`${i}` }, schema.nodes.paragraph.create(null, schema.text(t('脚注内容'))))); view.dispatch(tr); view.focus(); break;
     }
   }
 }
@@ -680,7 +754,7 @@ function updateFindUI(all = docMatches()): SearchMatch[] {
   else if (currentMatch >= all.length) currentMatch = all.length - 1;
   const emptyResult = !!query && !all.length;
   const count = $('match-count');
-  count.textContent = !query ? '' : !all.length ? '无结果' : currentMatch < 0 ? `${all.length} 处` : `${currentMatch + 1} / ${all.length}`;
+  count.textContent = !query ? '' : !all.length ? t('无结果') : currentMatch < 0 ? (english() ? `${all.length} matches` : `${all.length} 处`) : `${currentMatch + 1} / ${all.length}`;
   count.dataset.empty = String(emptyResult);
   $('search-box').dataset.empty = String(emptyResult);
   const disabled = !all.length;
@@ -792,34 +866,28 @@ function findNext(direction: number) {
   findStartPos = all[next].from;
   focusMatch(next, true);
 }
-function replaceRange(tr: Transaction, from: number, to: number, replacement: string) {
-  if (!replacement) { tr.delete(from, to); return; }
-  const $from = tr.doc.resolve(from);
-  let marks: readonly import('@milkdown/kit/prose/model').Mark[] | undefined;
-  tr.doc.nodesBetween(from, to, node => {
-    if (!node.isText) return;
-    marks = marks === undefined ? node.marks : marks.filter(m => m.isInSet(node.marks));
-  });
-  const allowed = (marks ?? []).filter(m => $from.parent.type.allowsMarkType(m.type));
-  tr.replaceWith(from, to, schema.text(replacement, allowed));
-}
+
 function replace(all: boolean) {
   if (local) closeSource();
   const points = docMatches(), replacement = $<HTMLInputElement>('replacement').value;
   if (!points.length) { updateFindUI(points); return; }
   const tr = view.state.tr.setMeta(findKey, true);
   if (all) {
-    for (let i = points.length - 1; i >= 0; i--) replaceRange(tr, points[i].from, points[i].to, replacement);
+    const { changed, unsafe } = replaceRanges(tr, points, replacement);
     currentMatch = -1;
     view.dispatch(tr);
-    notify(`已替换 ${points.length} 处。`);
+    notify(english() ? `Replaced ${changed}.${unsafe ? ` Skipped ${unsafe} matches across styles.` : ''}` : unsafe ? `已替换 ${changed} 处，跳过 ${unsafe} 处跨格式匹配。` : `已替换 ${changed} 处。`);
     const remaining = docMatches();
     if (remaining.length) focusMatch(0, true);
     else updateFindUI(remaining);
   } else {
     const idx = currentMatch >= 0 && currentMatch < points.length ? currentMatch : 0;
     const target = points[idx];
-    replaceRange(tr, target.from, target.to, replacement);
+    const result = replaceRange(tr, target.from, target.to, replacement);
+    if (result !== 'changed') {
+      if (result === 'unsafe') notify('已跳过跨格式匹配，请分段修改以保留链接和样式。');
+      findNext(1); return;
+    }
     const afterPos = target.from + replacement.length;
     view.dispatch(tr);
     const remaining = docMatches();
@@ -835,7 +903,7 @@ function replace(all: boolean) {
   }
 }
 function action(id: string) {
-  if (conflictDraft !== undefined && !['outline','find','find-replace','toggle-replace','close-find','find-prev','find-next','match-case','match-word','native','focus','help','copy-markdown'].includes(id)) { notify('请先比较并处理文档冲突。'); return; }
+  if (conflictDraft !== undefined && !['outline','find','find-replace','toggle-replace','close-find','find-prev','find-next','match-case','match-word','match-code','native','focus','help','copy-markdown'].includes(id)) { notify('请先比较并处理文档冲突。'); return; }
   if (['bullet','ordered','quote'].includes(id)) { void insert(id); return; }
   if (id.startsWith('align-')) { run(alignColumn(id.slice(6))); return; }
   const commands: Record<string, import('@milkdown/kit/prose/state').Command> = { bold:toggleMark(schema.marks.strong), italic:toggleMark(schema.marks.em), strike:toggleMark(schema.marks.strike), code:toggleMark(schema.marks.code), 'row-add':addRowAfter, 'col-add':addColumnAfter, 'row-delete':deleteRow, 'col-delete':deleteColumn, 'table-delete':deleteTable };
@@ -867,8 +935,8 @@ function action(id: string) {
     case 'find-next': findNext(1); break;
     case 'replace': replace(false); break;
     case 'replace-all': replace(true); break;
-    case 'match-case': case 'match-word': {
-      const key = id === 'match-case' ? 'caseSensitive' : 'wholeWord'; searchOptions[key] = !searchOptions[key];
+    case 'match-case': case 'match-word': case 'match-code': {
+      const key = id === 'match-case' ? 'caseSensitive' : id === 'match-code' ? 'includeCode' : 'wholeWord'; searchOptions[key] = !searchOptions[key];
       document.querySelector(`[data-action="${id}"]`)!.setAttribute('aria-pressed', String(searchOptions[key]));
       applySearchInput(); break;
     }
@@ -946,7 +1014,7 @@ document.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   const matchKey = (letter: string, code: string) => key === letter || ((e.key === 'Process' || e.altKey) && e.code === code);
-  if (mod && e.shiftKey && (matchKey('f', 'KeyF') || matchKey('o', 'KeyO'))) { e.preventDefault(); action(matchKey('f', 'KeyF') ? 'focus' : 'outline'); return; }
+  if (mod && e.shiftKey && ((settings.focusShortcut !== false && matchKey('f', 'KeyF')) || matchKey('o', 'KeyO'))) { e.preventDefault(); action(matchKey('f', 'KeyF') ? 'focus' : 'outline'); return; }
   if (mod && !e.shiftKey && !e.altKey && (matchKey('f', 'KeyF') || matchKey('h', 'KeyH'))) { e.preventDefault(); action(matchKey('h', 'KeyH') ? 'find-replace' : 'find'); return; }
   if (!$('find-bar').hidden) {
     if (e.key === 'F3') { e.preventDefault(); findNext(e.shiftKey ? -1 : 1); return; }

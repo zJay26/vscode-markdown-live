@@ -9,5 +9,5 @@ export default defineConfig({
   use: { baseURL: url, headless: true, viewport: { width: 1280, height: 900 }, screenshot: 'only-on-failure', trace: 'retain-on-failure',
     ...(executablePath ? { launchOptions: { executablePath } } : { channel: 'msedge' }) },
   // Never run the editor suite against an unrelated app already using this port.
-  webServer: { command: `npm run dev -- --port ${port} --strictPort`, url, reuseExistingServer: false, timeout: 60000 },
+  webServer: { env: { MARKDOWN_LIVE_E2E: '1' }, command: `npm run dev -- --port ${port} --strictPort`, url, reuseExistingServer: false, timeout: 60000 },
 });

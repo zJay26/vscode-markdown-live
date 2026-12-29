@@ -15,7 +15,7 @@ function applyPreview(edits: Edit[], reverse: Edit[][]) {
 }
 export const isStandalone = !api;
 export function listen(fn: typeof listener) { listener = fn; window.addEventListener('message', e => fn(e.data)); }
-function documentMessage(): HostMessage { return { type: 'document', text, version, name: '欢迎.md', dirty: previewDirty, settings: { fontSize: 16, lineHeight: 1.7, contentWidth: 900, assetsDirectory: 'assets/${documentName}' } }; }
+function documentMessage(): Extract<HostMessage,{type:"document"}> { return { type: 'document', text, version, name: '欢迎.md', dirty: previewDirty, settings: { historyAck: true, fontSize: 16, lineHeight: 1.7, contentWidth: 900, assetsDirectory: 'assets/${documentName}' } }; }
 export function send(message: ClientMessage) {
   if (api) { api.postMessage(message); return; }
   // Local preview uses the identical protocol; it never accesses workspace files.
@@ -25,10 +25,18 @@ export function send(message: ClientMessage) {
       case 'edit': {
         if (message.version !== version) { listener({ type: 'conflict', id: message.id, text, version, dirty: previewDirty, reason: '预览版本冲突' }); break; }
         applyPreview(message.edits, undo); redo = [];
-        listener({ type: 'ack', id: message.id, text, version, dirty: previewDirty }); break;
+        listener({ type: 'ack', id: message.id, version, dirty: previewDirty }); break;
       }
-      case 'undo': if (undo.length) { applyPreview(undo.pop()!, redo); listener(documentMessage()); } break;
-      case 'redo': if (redo.length) { applyPreview(redo.pop()!, undo); listener(documentMessage()); } break;
+      case 'undo': case 'redo': {
+        const backwards = message.type === 'undo';
+        const edits = (backwards ? undo : redo).pop();
+        if (edits) {
+          applyPreview(edits, backwards ? redo : undo);
+          listener({ ...documentMessage(), baseVersion: version - 1, changes: [edits] });
+        }
+        if (message.id) listener({ type:'historyDone', id:message.id, success:!!edits, text, version, dirty:previewDirty });
+        break;
+      }
       case 'save': persistDemo(); listener({ type: 'saved', success: !previewDirty, dirty: previewDirty }); break;
       case 'copy': void Promise.resolve().then(() => navigator.clipboard.writeText(message.text)).then(() => listener({ type: 'notice', message: '已复制到剪贴板。' }), () => listener({ type: 'notice', message: '无法访问剪贴板，请重试。' })); break;
       case 'openLink':

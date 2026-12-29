@@ -1,0 +1,21 @@
+{
+  "trust": "Restricted Mode disables remote images, image imports and opening links.",
+  "command.open": "Markdown Live: Open Visual Editor",
+  "command.source": "Markdown Live: Open Corresponding Source",
+  "command.outline": "Markdown Live: Toggle Outline",
+  "command.focus": "Markdown Live: Toggle Focus Mode",
+  "command.find": "Markdown Live: Find in Document",
+  "command.sourceBlock": "Markdown Live: Edit Block Source",
+  "command.copyMarkdown": "Markdown Live: Copy Document as Markdown",
+  "command.pasteMarkdown": "Markdown Live: Paste as Markdown",
+  "command.pastePlain": "Markdown Live: Paste as Plain Text",
+  "command.pasteTable": "Markdown Live: Paste as Table (TSV)",
+  "markdownLive.fontSize": "Body font size (px)",
+  "markdownLive.lineHeight": "Body line height",
+  "markdownLive.contentWidth": "Maximum content width (px)",
+  "markdownLive.assetsDirectory": "Image folder relative to the document. ${documentName} is the file name without its extension.",
+  "markdownLive.language": "Visual editor language. Auto follows the VS Code display language.",
+  "markdownLive.remoteImages": "In trusted workspaces, load HTTPS images automatically, ask before loading each image, or block all remote images.",
+  "markdownLive.usePreviewShortcut": "Open Markdown Live with Ctrl+Shift+V (Cmd+Shift+V on macOS). Disable to keep the built-in preview shortcut.",
+  "markdownLive.focusShortcut": "Use Ctrl+Shift+F (Cmd+Shift+F on macOS) for Focus Mode inside Markdown Live."
+}
