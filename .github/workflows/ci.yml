@@ -280,3 +280,55 @@ jobs:
           vsix="$RUNNER_TEMP/release/markdown-live-zjay-${RELEASE_TAG#v}.vsix"
           echo "$SHA256  $vsix" | sha256sum --check -
           npx --no-install vsce publish --packagePath "$vsix"
+
+  open-vsx:
+    # Cursor, Windsurf, VSCodium and other VS Code based editors install from here.
+    name: Publish the same VSIX to Open VSX
+    needs: [prepare, release]
+    if: needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check publisher credentials
+        id: credentials
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          if [[ -n "$OVSX_PAT" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            message="OVSX_PAT is not configured. Open VSX upload skipped. Use the verified VSIX from the GitHub Release."
+            echo "::notice::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.credentials.outputs.enabled == 'true'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        if: steps.credentials.outputs.enabled == 'true'
+        with:
+          node-version: '22'
+      - if: steps.credentials.outputs.enabled == 'true'
+        run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.credentials.outputs.enabled == 'true'
+        with:
+          name: tested-vsix
+          path: ${{ runner.temp }}/release
+      - name: Verify SHA-256 and upload the tested VSIX
+        if: steps.credentials.outputs.enabled == 'true'
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          vsix="$RUNNER_TEMP/release/markdown-live-zjay-${RELEASE_TAG#v}.vsix"
+          echo "$SHA256  $vsix" | sha256sum --check -
+          # The namespace has to exist before the first upload. Creating it again
+          # fails, which is fine: publishing reports any real problem.
+          npx --no-install ovsx create-namespace "$(node -p "require('./package.json').publisher")" || true
+          npx --no-install ovsx publish "$vsix"

@@ -5,8 +5,8 @@
 ## 安装和打开
 
 1. 在 VS Code 扩展面板中搜索 `@id:zJay.markdown-live-zjay`，或从 [Marketplace](https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay) 安装。离线安装时，从 [GitHub Releases](https://github.com/zJay26/vscode-markdown-live/releases/latest) 下载 `.vsix`，在扩展菜单中选择 **Install from VSIX…**。
-2. 打开 `.md` 或 `.markdown` 文件，在源码编辑器中按 **Ctrl+Shift+V**，或点击标题栏的蓝色 **Z／MD** 图标。也可以右键标签页，选择 **Reopen Editor With… → Markdown Live**。扩展保留现有默认编辑器关联。
-3. 点击正文开始修改，按 **Ctrl+S** 保存。点击顶部 **?** 可查看快捷键。界面默认跟随 VS Code 的显示语言，可在设置中指定中文或英文。
+2. 打开 `.md` 或 `.markdown` 文件，在源码编辑器中按 **Ctrl+Shift+V**，或点击标题栏的蓝色 **Z／MD** 图标。也可以右键标签页，选择 **Reopen Editor With… → Markdown Live**。扩展保留现有默认编辑器关联。要默认使用它，在命令面板执行“Markdown Live: 设为 Markdown 默认编辑器”，再次执行可恢复。Git 对比仍使用文本编辑器。
+3. 点击正文开始修改，按 **Ctrl+S** 保存。点击底部 **?** 可查看快捷键。界面默认跟随 VS Code 的显示语言，可在设置中指定中文或英文。
 
 在 Remote WSL 窗口中，需将扩展安装到对应的 WSL 环境。导入图片时，扩展会将图片写入 Markdown 所在的文件系统。
 
@@ -27,9 +27,15 @@
 | 链接 | 选中文字按 `Ctrl+K`。清空地址可移除链接，按住 `Ctrl` 点击可打开链接 |
 | 查找、替换 | `Ctrl+F`、`Ctrl+H`。按 `F3` / `Shift+F3` 切换匹配项 |
 | 大纲 | `Ctrl+Shift+O` 打开或收起。筛选章节后点击标题跳转，窄窗口会自动收起侧栏 |
-| 专注写作 | 点击“专注”隐藏工具和大纲，点击“退出专注”返回。可在设置中启用 `Ctrl+Shift+F` |
+| 工具栏 | 默认隐藏。点击标题栏的 `AA` 按钮显示或隐藏一行工具栏 |
+| 浅色 / 深色 | 点击底部的主题按钮，依次为相反主题、当前主题、跟随 VS Code |
+| 移动、复制、删除 | `Alt+↑/↓` 移动当前段落、列表项或表格行，`Shift+Alt+↑/↓` 复制，`Ctrl+Shift+K` 删除 |
+| 重命名 | 光标放在标题或链接上按 `F2`，指向它的链接一起更新 |
+| 查看问题 | 按 `F8` / `Shift+F8`，或点击底部的 `⚠` 数字 |
+| 只读 | 点击底部的“直接编辑”切换。只读时单击链接即可打开 |
+| 专注写作 | 点击标题栏的专注按钮隐藏工具栏和大纲，按 `Esc` 或点击底部的“退出专注”返回。可在设置中启用 `Ctrl+Shift+F` |
 | 内容缩放 | `Ctrl` + 滚轮在 50%–200% 之间调整正文，工具栏大小不变。点击底部比例恢复 100% |
-| 复制全文 | 使用排版工具栏的“复制 Markdown”或命令面板中的“复制全文 Markdown” |
+| 复制全文 | 使用标题栏 `⋯` 菜单、工具栏或命令面板中的“复制全文 Markdown” |
 
 默认情况下，`Ctrl+Shift+V` 在 Markdown 源码编辑器中打开 Markdown Live。将 `markdownLive.usePreviewShortcut` 设为 `false` 即可让出此快捷键。VS Code 内置侧边预览仍可用 `Ctrl+K` 再按 `V` 打开。
 
@@ -75,11 +81,23 @@ GFM 表格不支持合并单元格、单元格内多段落或硬换行。导入�
 
 默认情况下，受信任工作区会自动加载文档引用的 HTTPS 图片。若希望逐张决定是否访问远程站点，请将 `markdownLive.remoteImages` 设为 `ask`，再点击要加载的图片。设为 `never` 可禁止远程图片。HTTP 图片不会加载。VS Code 受限模式下禁用远程图片、图片导入和外部链接打开。
 
+## 改动、问题与链接
+
+正文左侧的绿色、蓝色和红色标记分别表示相对 Git 暂存区新增、修改和删除的内容，点击可打开对比。未跟踪的文件没有标记。
+
+链接或图片指向不存在的工作区文件，或标题锚点不存在时，会显示波浪线，悬停查看原因。VS Code 自带的链接校验只检查文本编辑器中的文件，因此扩展单独检查。网址不会被访问。将 `markdownLive.checkLinks` 设为 `false` 可停用，其他扩展报告的问题仍会显示。
+
+编辑链接或图片时，地址栏会列出工作区文件。输入 `#` 列出本文标题，输入 `文件.md#` 列出该文件的标题。选中文字后直接粘贴网址，会把文字变成链接。
+
+## HTML
+
+原始 HTML 块显示为预览，点击可编辑源码。只保留常用排版标签和属性，样式、脚本、表单和内嵌页面不会加载。`<details>` 前的箭头可折叠内容，折叠状态不写入文件，查找到其中的文字时自动展开。
+
 ## 保存与冲突恢复
 
-浏览、缩放和切换源码视图不会主动重排文件。编辑时，扩展尽量只修改涉及的源码范围，保留未编辑块的标记、空行、注释、引用定义和 CRLF/LF。更改结构时可能采用标准 Markdown 排版。输入法组合期间不会提交正文的中间文本。
+浏览、缩放和切换源码视图不会主动重排文件。编辑只修改涉及的源码范围，保留其他内容的标记、空行、注释、引用定义和 CRLF/LF。拆分段落、增删列表项或表格行列时，沿用原文的写法。扩展会核对改写后的含义，无法确定时改用标准 Markdown 排版。加粗、斜体和删除线的边缘标点会移到标记之外，因为 Markdown 不允许标记夹在标点和文字之间。输入法组合期间不会提交正文的中间文本。
 
-右上角的保存状态取自 VS Code 文档。若显示“未保存”，按 `Ctrl+S` 将修改写入磁盘。“同步中”表示编辑仍在提交给 VS Code。
+右下角的保存状态取自 VS Code 文档。若显示“未保存”，按 `Ctrl+S` 将修改写入磁盘。“同步中”表示编辑仍在提交给 VS Code。
 
 外部修改与本次编辑范围不重叠时，扩展会尝试合并。若修改重叠、版本记录不足，或重载后发现未同步草稿，扩展会暂停编辑并提示处理。
 
@@ -96,6 +114,9 @@ GFM 表格不支持合并单元格、单元格内多段落或硬换行。导入�
 | `markdownLive.language` | `auto` | 编辑区语言。`auto` 随 VS Code 显示语言，`zh` 中文，`en` 英文 |
 | `markdownLive.usePreviewShortcut` | `true` | 在 Markdown 源码编辑器中用 `Ctrl+Shift+V` 打开可视化编辑 |
 | `markdownLive.focusShortcut` | `false` | 启用后可用 `Ctrl+Shift+F` 切换专注模式 |
+| `markdownLive.theme` | `auto` | 编辑区主题。`auto` 跟随 VS Code，`light` 浅色，`dark` 深色 |
+| `markdownLive.toolbar` | `false` | 在正文上方显示一行工具栏 |
+| `markdownLive.checkLinks` | `true` | 标出失效的本地链接和图片 |
 | `markdownLive.fontSize` | `16` | 正文字号，12–32 px |
 | `markdownLive.lineHeight` | `1.7` | 行高倍数，1.2–2.5 |
 | `markdownLive.contentWidth` | `900` | 正文最大宽度，480–1600 px |
@@ -106,4 +127,4 @@ GFM 表格不支持合并单元格、单元格内多段落或硬换行。导入�
 
 支持常用 CommonMark 结构、GFM 表格、任务清单、删除线、自动链接和脚注。可编辑成对或嵌套的 Pandoc fenced Div，保留类名和属性。Figure 居中，Caption 使用图注样式，不加载 Word 模板。未闭合的围栏会保留为可见文字。
 
-YAML/TOML frontmatter、原始 HTML 和链接定义可通过源码编辑。原始 HTML 中的脚本不会执行。扩展不提供 PDF / Word 导出、BibTeX / Zotero 集成或图表拖拽设计。
+YAML/TOML frontmatter、原始 HTML 和链接定义可通过源码编辑。扩展不提供 PDF / Word 导出、BibTeX / Zotero 集成或图表拖拽设计。

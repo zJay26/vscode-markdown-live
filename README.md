@@ -55,6 +55,8 @@
 2. 打开 `.md` 或 `.markdown` 文件，点击标题栏的蓝色 **Z／MD** 图标，或在源码编辑器中按 **Ctrl+Shift+V**。
 3. 点击正文开始编辑，选中文字即可排版。按 **Ctrl+S** 保存。
 
+在 VSCodium、Cursor 等基于 VS Code 的编辑器中，在扩展面板搜索 `zJay.markdown-live-zjay`。搜索不到时下载 VSIX 安装。需要基于 VS Code 1.96 或更高版本，其中 VSCodium 已实测。
+
 也可以用终端安装，或从 [GitHub Releases](https://github.com/zJay26/vscode-markdown-live/releases/latest) 下载 VSIX。
 
 ```sh
@@ -63,13 +65,16 @@ code --install-extension zJay.markdown-live-zjay
 
 界面默认跟随 VS Code 显示语言。将 `markdownLive.language` 设为 `zh` 或 `en` 可指定中文或英文。macOS 使用 `⌘` 代替 `Ctrl`。在 Remote WSL 窗口中，请将扩展安装到对应环境。
 
-扩展保留现有的默认编辑器关联。若希望继续用 `Ctrl+Shift+V` 打开内置预览，将 `markdownLive.usePreviewShortcut` 设为 `false`。内置侧边预览仍可用 `Ctrl+K` 再按 `V` 打开。
+扩展保留现有的默认编辑器关联。要让 Markdown 文件默认用它打开，在命令面板执行“Markdown Live: 设为 Markdown 默认编辑器”。若希望继续用 `Ctrl+Shift+V` 打开内置预览，将 `markdownLive.usePreviewShortcut` 设为 `false`。内置侧边预览仍可用 `Ctrl+K` 再按 `V` 打开。
 
 ## 常用写作能力
 
 | 你想做的事 | Markdown Live 的方式 |
 | --- | --- |
-| **直接写、直接改** | 使用选区工具栏排版，空段落输入 `/` 插入标题、列表、引用、表格或脚注 |
+| **直接写、直接改** | 选中文字即可排版，空段落输入 `/` 插入标题、列表、引用、表格或脚注。正文上方默认没有工具栏，可从标题栏打开 |
+| **浅色或深色** | 点击底部主题按钮单独切换编辑区，默认跟随 VS Code |
+| **查看改动与问题** | 正文旁标出未提交的 Git 改动和失效链接，按 `F8` 逐个查看 |
+| **重命名标题** | 按 `F2` 修改标题，指向它的链接一起更新 |
 | **只改一处源码** | 按 `Ctrl+Shift+M` 展开当前块，按 `Esc` 返回对应文字。也可在原生编辑器中打开对应源码 |
 | **整理表格** | 从电子表格粘贴 TSV，框选并复制单元格，移动行列。拖动列宽仅改变显示 |
 | **编写代码示例** | 在代码块中切换语言、查看语法高亮和行号，折叠或复制代码 |
@@ -84,7 +89,7 @@ code --install-extension zJay.markdown-live-zjay
 
 ## 文件仍由你掌握
 
-- **普通 Markdown**　常规文字输入会优先更新当前块，尽量保留未编辑部分的标记、空行、注释、引用定义和换行格式。结构变化时可能采用标准 Markdown 排版。
+- **普通 Markdown**　编辑只改动涉及的部分，保留其余标记、空行、注释、引用定义和换行格式。拆分段落、增删列表项和表格行列时，沿用原文的符号、缩进、编号和对齐方式。
 - **保存与撤销**　使用 VS Code 的文档与撤销历史。外部修改会尝试按实际范围合并。若范围重叠或无法安全定位，编辑器会暂停提交并提供草稿比较入口。
 - **图片与隐私**　新图片默认保存在 `assets/<文档名>/`。受信任工作区默认自动加载 HTTPS 图片。将 `markdownLive.remoteImages` 设为 `ask` 可逐张点击加载，设为 `never` 可禁止远程图片。
 - **离线编辑**　字体、脚本、公式与图表渲染库随扩展打包。VS Code 受限模式下禁用远程图片、图片导入和外部链接打开。

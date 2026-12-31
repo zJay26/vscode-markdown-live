@@ -9,6 +9,7 @@ import { schema } from '../core/schema';
 import { codeLanguages, loadCodeLanguage } from './code-highlight';
 import { latexCompletion } from './latex-completion';
 import { onLanguageChange, t } from './i18n';
+import { appearance, onAppearanceChange } from './appearance';
 
 export function sourceEditor(parent: HTMLElement, value: string, change: (text: string) => void, close: () => void, history: (redo: boolean) => void, mode: 'markdown' | 'latex' | 'mermaid' = 'markdown'): EditorView {
   const locale = new Compartment();
@@ -29,9 +30,15 @@ export function sourceEditor(parent: HTMLElement, value: string, change: (text: 
 }
 let diagramSequence = 0;
 let mermaidPromise: Promise<typeof import('mermaid').default> | undefined;
+let diagramAppearance: string | undefined;
 async function diagram(value: string) {
-  mermaidPromise ??= import('mermaid').then(m => { m.default.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral', suppressErrorRendering: true }); return m.default; });
+  mermaidPromise ??= import('mermaid').then(m => m.default);
   const mermaid = await mermaidPromise;
+  // Mermaid writes its colors into the SVG, so each appearance needs its own.
+  if (diagramAppearance !== appearance()) {
+    diagramAppearance = appearance();
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: diagramAppearance === 'dark' ? 'dark' : 'neutral', suppressErrorRendering: true });
+  }
   const { svg } = await mermaid.render(`diagram-${++diagramSequence}`, value);
   // Each SVG references its own element IDs, even when two diagrams have identical source.
   return svg;
@@ -72,6 +79,7 @@ export class FormulaView implements NodeView {
   private layoutObserver?: ResizeObserver;
   private pendingTemplate?: HTMLElement;
   private stopLanguage: () => void;
+  private stopAppearance?: () => void;
   private errorDetail?: string;
   constructor(private node: PMNode, private view: PMView, private getPos: () => number | undefined, private actions: ViewActions) {
     this.isDiagram = node.type.name === 'code_block';
@@ -89,6 +97,7 @@ export class FormulaView implements NodeView {
     if (this.isDiagram) this.preview.classList.add('diagram');
     this.dom.append(this.preview);
     deferRender(this.preview, () => void this.render());
+    if (this.isDiagram) this.stopAppearance = onAppearanceChange(() => { this.generation++; deferRender(this.preview, () => void this.render()); });
   }
   private updateLabels() {
     this.preview.setAttribute('aria-label', t(this.isDiagram ? '编辑 Mermaid 图表' : '编辑公式'));
@@ -231,7 +240,7 @@ export class FormulaView implements NodeView {
   ignoreMutation() { return true; }
   destroy() {
     this.destroyed = true;
-    this.stopLanguage();
+    this.stopLanguage(); this.stopAppearance?.();
     cancelRender(this.preview);
     clearTimeout(this.timer);
     this.close(false);

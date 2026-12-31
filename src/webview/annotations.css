@@ -1,0 +1,24 @@
+#change-gutter { position: absolute; inset: 0 auto auto 0; width: 14px; height: 0; z-index: 5; }
+#change-gutter .change {
+  position: absolute; left: 6px; width: 3px; min-height: 0; padding: 0; border: 0; border-radius: 2px;
+  background: var(--vscode-editorGutter-modifiedBackground, #0078d4);
+}
+/* A thin bar with a finger-sized target. */
+#change-gutter .change::after { content: ''; position: absolute; inset: 0 -6px; }
+#change-gutter .change:hover { width: 5px; }
+#change-gutter .change-added { background: var(--vscode-editorGutter-addedBackground, #2ea043); }
+#change-gutter .change-deleted {
+  width: 0; height: 0; margin-top: -5px; border-radius: 0; background: none;
+  border: 5px solid transparent; border-left-color: var(--vscode-editorGutter-deletedBackground, #f85149); border-right-width: 0;
+}
+#change-gutter .change-deleted:hover { width: 0; background: none; }
+#change-gutter .change-deleted::after { inset: -6px -8px; }
+.problem { text-decoration: underline wavy 1px var(--problem); text-underline-offset: 4px; text-decoration-skip-ink: none; }
+.problem-error { --problem: var(--vscode-editorError-foreground, #f14c4c); }
+.problem-warning { --problem: var(--vscode-editorWarning-foreground, #cca700); }
+.problem-info { --problem: var(--vscode-editorInfo-foreground, #3794ff); }
+.problem-hint { --problem: var(--muted); text-decoration-style: dotted; }
+:is(.image-node, .special-node, pre, table, div).problem { text-decoration: none; outline: 1px dashed var(--problem); outline-offset: 2px; }
+#problems { display: inline-flex; align-items: center; gap: 4px; }
+#problems[data-severity="0"] { color: var(--vscode-editorError-foreground, #f14c4c); }
+#problems[data-severity="1"] { color: var(--vscode-editorWarning-foreground, #cca700); }

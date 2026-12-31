@@ -17,5 +17,18 @@
   "markdownLive.language": "编辑界面语言，auto 跟随 VS Code 显示语言。",
   "markdownLive.remoteImages": "在受信任的工作区自动加载 HTTPS 图片、点击后单张加载或禁止加载远程图片。",
   "markdownLive.usePreviewShortcut": "用 Ctrl+Shift+V（macOS 为 Cmd+Shift+V）打开 Markdown Live。关闭后保留原生预览快捷键。",
-  "markdownLive.focusShortcut": "在 Markdown Live 中使用 Ctrl+Shift+F（macOS 为 Cmd+Shift+F）切换专注模式。"
+  "markdownLive.focusShortcut": "在 Markdown Live 中使用 Ctrl+Shift+F（macOS 为 Cmd+Shift+F）切换专注模式。",
+  "command.insert": "Markdown Live: 插入内容",
+  "command.toolbar": "Markdown Live: 显示或隐藏工具栏",
+  "command.theme": "Markdown Live: 切换浅色／深色",
+  "command.readOnly": "Markdown Live: 切换只读",
+  "command.rename": "Markdown Live: 重命名标题或链接",
+  "command.nextProblem": "Markdown Live: 下一个问题",
+  "command.setDefault": "Markdown Live: 设为 Markdown 默认编辑器（再次执行恢复）",
+  "markdownLive.theme": "编辑区的明暗主题。也可点击编辑器底部的主题按钮切换。",
+  "markdownLive.theme.auto": "跟随 VS Code 主题",
+  "markdownLive.theme.light": "始终浅色",
+  "markdownLive.theme.dark": "始终深色",
+  "markdownLive.toolbar": "在编辑区顶部显示一行排版工具栏。关闭时，使用 VS Code 标题栏按钮、选中文字后的浮动工具栏和 / 菜单。",
+  "markdownLive.checkLinks": "标出指向不存在的文件或标题的链接与图片。"
 }

@@ -11,7 +11,10 @@ export function isClientMessage(raw: unknown): raw is ClientMessage {
   if (!raw || typeof raw !== 'object') return false;
   const m = raw as Record<string, unknown>;
   switch (m.type) {
-    case 'ready': case 'save': return true;
+    case 'ready': case 'save': case 'openChanges': return true;
+    case 'setting': return m.name === 'theme' ? m.value === 'auto' || m.value === 'light' || m.value === 'dark' : m.name === 'toolbar' && typeof m.value === 'boolean';
+    case 'linkTargets': return validId(m.id) && bounded(m.query, 1024);
+    case 'rename': return validId(m.id) && validOffset(m.version) && validOffset(m.offset) && (m.name === undefined || bounded(m.name, 4096));
     case 'source': return validOffset(m.offset);
     case 'undo': case 'redo': return m.id === undefined || validId(m.id);
     case 'copy': return typeof m.text === 'string';

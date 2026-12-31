@@ -6,8 +6,8 @@ import { ImageResources } from './images';
 import { paste, type PasteMode } from './paste';
 import { t, setLanguage } from './i18n';
 import { keymap } from '@milkdown/kit/prose/keymap';
-import { baseKeymap, toggleMark, setBlockType, wrapIn, chainCommands, exitCode } from '@milkdown/kit/prose/commands';
-import { wrapInList, splitListItem, liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
+import { baseKeymap, toggleMark, setBlockType, wrapIn, lift, chainCommands, exitCode } from '@milkdown/kit/prose/commands';
+import { wrapInList, liftListItem, sinkListItem } from '@milkdown/kit/prose/schema-list';
 import { inputRules, wrappingInputRule, textblockTypeInputRule } from '@milkdown/kit/prose/inputrules';
 import { gapCursor } from '@milkdown/kit/prose/gapcursor';
 import { dropCursor } from '@milkdown/kit/prose/dropcursor';
@@ -21,6 +21,10 @@ import { editorShell } from './shell';
 import { minimalEdit, rebaseThrough, applyEdits, type Edit, type HostMessage, type Settings } from '../shared/protocol';
 import { send, listen, isStandalone, saveState, loadState, testDocument, testExternal } from './bridge';
 import { FormulaView, CodeView, ImageView, sourceEditor, type ViewActions } from './nodeviews';
+import { HtmlView, detailsPlugin, unfoldAt } from './html-view';
+import { annotate, annotationPlugin, paintChanges, problemsIn } from './annotations';
+import { copyBlock, deleteBlock, moveBlock, newListItem, toggleInline } from './block-commands';
+import { nextTheme, setTheme } from './appearance';
 import { snapshotFor, snapshotEdits, trackEdit, isPlainTextEdit, pmToSource, sourceToPm } from '../core/snapshot';
 import { markdownRule, replaceRange, replaceRanges } from './formatting';
 import { codeHighlight } from './code-highlight';
@@ -56,6 +60,9 @@ let headingSignature = '', lastOutlineFilter = '';
 let outlineDoc: typeof view.state.doc | undefined;
 let fileDirty = false;
 let focusMode = false;
+let userLocked = false;
+let annotations: Extract<HostMessage, { type: 'annotations' }> | undefined;
+let gutterStale = true;
 let contentZoom = 100;
 let wheelZoomDelta = 0, lastZoomWheel = 0;
 let activeHeading: HTMLElement | undefined;
@@ -75,7 +82,9 @@ function english() { return settings?.language === 'en'; }
 function notify(message: string) { $('notice').textContent = t(message); $('notice').hidden = false; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => $('notice').hidden = true, 6000); }
 function status(value: string) { $('sync-state').textContent = t(value); $('sync-state').dataset.state = value === '未保存' ? 'dirty' : value.includes('冲突') ? 'conflict' : value.endsWith('中') ? 'busy' : 'saved'; }
 function idleStatus() { if (operations.importing) return status('保存图片中'); if (operations.history) return status('同步中'); status(isStandalone ? fileDirty ? '仅本次预览' : '预览已保存' : fileDirty ? '未保存' : '已保存'); }
-function persistUI() { saveState({ ui: { outline: !$('outline').hidden, focus: focusMode, zoom: contentZoom }, scroll: $('canvas').scrollTop }); }
+function locked() { return userLocked || !!settings?.readOnly; }
+const editable = () => !local && conflictDraft === undefined && !locked();
+function persistUI() { saveState({ ui: { outline: !$('outline').hidden, focus: focusMode, zoom: contentZoom, locked: userLocked }, scroll: $('canvas').scrollTop }); }
 function sizeZoomedContent() {
   $('editor-viewport').style.height = `${$('editor').getBoundingClientRect().height}px`;
 }
@@ -102,7 +111,37 @@ function setContentZoom(value: unknown, pointer?: { x: number; y: number }) {
 function setFocusMode(enabled: boolean) {
   focusMode = enabled; document.body.classList.toggle('focus-mode', enabled);
   document.querySelector('[data-action="focus"]')!.setAttribute('aria-pressed', String(enabled));
-  $('focus-label').textContent = t(enabled ? '退出专注' : '专注'); persistUI(); scheduleUI();
+  persistUI(); scheduleUI();
+}
+function updateMode() {
+  const button = $('mode-label'), on = locked();
+  document.body.classList.toggle('locked', on);
+  button.textContent = t(local ? '段落源码' : on ? '只读' : '直接编辑'); button.setAttribute('aria-pressed', String(on));
+}
+function setLocked(value: boolean) {
+  if (settings.readOnly) { notify('此文件只读，无法编辑。'); return; }
+  if (value && local) closeSource();
+  userLocked = value; view.setProps({ editable }); updateMode(); persistUI(); scheduleUI();
+}
+function updateTheme() {
+  const theme = settings.theme ?? 'auto', label = { auto: '跟随 VS Code', light: '浅色', dark: '深色' }[theme];
+  setTheme(theme);
+  $('theme-label').textContent = t(label);
+  $('theme-toggle').title = t('主题') + t('：') + t(label); $('theme-toggle').setAttribute('aria-label', $('theme-toggle').title);
+}
+/** Host answers to one-off questions, matched by id. */
+const questions = new Map<string, (reply: any) => void>();
+function ask<T extends 'linkTargets' | 'rename'>(message: Omit<Extract<Parameters<typeof send>[0], { type: T }>, 'id'>): Promise<Extract<HostMessage, { type: T }>> {
+  const id = `ask-${++serial}`;
+  return new Promise(resolve => { questions.set(id, resolve); send({ ...message, id } as Parameters<typeof send>[0]); });
+}
+function showAnnotations() {
+  // Offsets only fit the version they were computed for. The host sends new
+  // ones after every edit, so an outdated message is simply skipped.
+  if (!annotations || !view || local || composing || inFlight || conflictDraft !== undefined || annotations.version !== version || currentText() !== confirmed) return;
+  const { changes, problems } = annotations; annotations = undefined;
+  view.updateState(view.state.apply(annotate(view.state.tr, snapshot(), changes, problems)));
+  gutterStale = true; scheduleUI();
 }
 function flush() {
   if (!view || composing || conflictDraft !== undefined) return;
@@ -124,6 +163,7 @@ function flush() {
   if (latest === confirmed && loadState()?.draft !== undefined)
     saveState({ draft: undefined, base: undefined, pending: false, version });
   idleStatus();
+  showAnnotations();
   while (operations.first?.text === confirmed) {
     const {type} = operations.shift()!;
     if (type === 'save') status('保存中');
@@ -147,7 +187,7 @@ function uniqueIds(tr: Transaction) {
   tr.doc.descendants((n, pos) => { if (n.attrs.sid) { if (seen.has(n.attrs.sid)) tr.setNodeMarkup(pos, undefined, { ...n.attrs, sid: null }); else seen.add(n.attrs.sid); } });
 }
 function dispatch(tr: Transaction) {
-  if (conflictDraft !== undefined && tr.docChanged) return;
+  if ((conflictDraft !== undefined || locked()) && tr.docChanged) return;
   if (tr.docChanged && !isPlainTextEdit(tr)) uniqueIds(tr);
   const fromFind = !!tr.getMeta(findKey);
   const prevActiveFrom = !fromFind && tr.docChanged && !$('find-bar').hidden && currentMatch >= 0
@@ -169,7 +209,7 @@ function dispatch(tr: Transaction) {
   }
   view.updateState(nextState);
   mapImagePositions(tr);
-  if (tr.docChanged) flush();
+  if (tr.docChanged) { gutterStale = true; flush(); }
   scheduleUI();
   if (!composing && !local && view.state.selection.$from.parent.textContent === '/' && view.state.selection.$from.parent.type === schema.nodes.paragraph) showInsert(true);
 }
@@ -209,15 +249,17 @@ function docMatches(doc = view.state.doc): SearchMatch[] {
 function plugins() {
   return [
     new Plugin({ key: localKey, props: { decorations: state => local ? DecorationSet.create(state.doc, [Decoration.node(local.pos, local.pos + local.size, { class: 'source-hidden' }), Decoration.widget(local.pos, local.panel, { key: 'source-panel', side: -1, stopEvent: () => true, ignoreSelection: true })]) : DecorationSet.empty } }),
-    searchHighlight(findKey, doc => $('find-bar').hidden ? [] : docMatches(doc), () => currentMatch), codeHighlight(),
+    searchHighlight(findKey, doc => $('find-bar').hidden ? [] : docMatches(doc), () => currentMatch), codeHighlight(), annotationPlugin(), detailsPlugin(),
     keymap({
       'Mod-z': () => { history(false); return true; }, 'Mod-Shift-z': () => { history(true); return true; }, 'Mod-y': () => { history(true); return true; },
       'Mod-s': () => { afterSync('save'); return true; },
-      'Mod-b': toggleMark(schema.marks.strong), 'Mod-i': toggleMark(schema.marks.em), 'Mod-`': toggleMark(schema.marks.code),
+      'Mod-b': toggleInline('strong'), 'Mod-i': toggleInline('em'), 'Mod-`': toggleMark(schema.marks.code),
       'Mod-k': () => { void editLink(); return true; }, 'Mod-f': () => { action('find'); return true; }, 'Mod-h': () => { action('find-replace'); return true; },
       'Mod-Shift-f': () => { if (settings.focusShortcut === false) return false; action('focus'); return true; }, 'Mod-Shift-o': () => { action('outline'); return true; },
       'Mod-Shift-m': () => { openSource(); return true; },
-      'Enter': splitListItem(schema.nodes.list_item),
+      'Alt-ArrowUp': moveBlock(-1), 'Alt-ArrowDown': moveBlock(1), 'Shift-Alt-ArrowUp': copyBlock(-1), 'Shift-Alt-ArrowDown': copyBlock(1),
+      'Mod-Shift-k': deleteBlock, 'F2': () => { action('rename'); return true; },
+      'Enter': newListItem,
       'Shift-Enter': (state, dispatch) => { if (isInTable(state)) { notify('Markdown 表格不支持单元格内硬换行。'); return true; } dispatch?.(state.tr.replaceSelectionWith(schema.nodes.hard_break.create()).scrollIntoView()); return true; },
       'Tab': chainCommands(goToNextCell(1), sinkListItem(schema.nodes.list_item), (state, dispatch) => { if (state.selection.$from.parent.type === schema.nodes.code_block) { dispatch?.(state.tr.insertText('  ')); return true; } return false; }),
       'Shift-Tab': chainCommands(goToNextCell(-1), liftListItem(schema.nodes.list_item)),
@@ -254,13 +296,21 @@ function initialize(text: string) {
   view = new EditorView($('editor'), {
     state: EditorState.create({ schema, doc, plugins: plugins() }), dispatchTransaction: dispatch,
     attributes: { class: 'markdown-content', spellcheck: 'false', 'aria-label': t('Markdown 可视化编辑区'), role: 'textbox', 'aria-multiline': 'true' },
-    editable: () => !local && conflictDraft === undefined,
+    editable,
     nodeViews: {
       math_block: (n, v, p) => new FormulaView(n, v, p, actions), inline_math: (n, v, p) => new FormulaView(n, v, p, actions),
       code_block: (n, v, p) => n.attrs.language === 'mermaid' ? new FormulaView(n, v, p, actions) : new CodeView(n, v, p, actions),
       image: (n, v, p) => new ImageView(n, v, p, actions),
+      opaque: (n, v, p) => new HtmlView(n, v, p, actions.resolve), opaque_inline: (n, v, p) => new HtmlView(n, v, p, actions.resolve),
     },
     handleDOMEvents: {
+      // VS Code opens every link that is clicked in a webview. In a document
+      // that is being edited, a plain click has to place the caret instead.
+      click: (_view, e) => {
+        if (!(e.target as Element).closest?.('a')) return false;
+        e.preventDefault(); e.stopPropagation(); $('insert-menu').hidden = true;
+        return true;
+      },
       paste: () => {
         // A paste can precede selectionchange, even after a completed click.
         // Resolve the native caret before PM parses the slice for a stale cell.
@@ -293,7 +343,7 @@ function initialize(text: string) {
       if (back) { const reference = [...view.dom.querySelectorAll<HTMLElement>('[data-footnote]')].find(n => n.dataset.footnote === back.dataset.footnoteBack); reference?.scrollIntoView({block:'center',behavior:'smooth'}); reference?.focus(); return true; }
       const note = target.closest<HTMLElement>('[data-footnote]');
       if (note) { const definition = document.getElementById(`fn-${note.dataset.footnote}`); definition?.scrollIntoView({ block: 'center', behavior: 'smooth' }); definition?.classList.add('visited-note'); setTimeout(() => definition?.classList.remove('visited-note'), 1800); return true; }
-      const link = target.closest('a'); if (link && (event.ctrlKey || event.metaKey)) { const href = link.getAttribute('href') ?? ''; if (href.startsWith('#')) navigateHeading(href.slice(1)); else send({ type: 'openLink', href }); return true; }
+      const link = target.closest('a'); if (link && (event.ctrlKey || event.metaKey || locked())) { const href = link.getAttribute('href') ?? ''; if (href.startsWith('#')) navigateHeading(href.slice(1)); else send({ type: 'openLink', href }); return true; }
       const li = target.closest<HTMLElement>('li[data-checked]');
       if (li && event.clientX < li.getBoundingClientRect().left + 20) {
         const $pos = view.state.doc.resolve(pos); for (let d = $pos.depth; d > 0; d--) if ($pos.node(d).type === schema.nodes.list_item) { view.dispatch(view.state.tr.setNodeMarkup($pos.before(d), undefined, { ...$pos.node(d).attrs, checked: !$pos.node(d).attrs.checked })); return true; }
@@ -399,15 +449,17 @@ function receive(message: HostMessage) {
     setLanguage(settings.language ?? 'zh', settings.focusShortcut !== false);
     if (view && languageChanged) {
       view.dom.setAttribute('aria-label', t('Markdown 可视化编辑区'));
-      $('focus-label').textContent = t(focusMode ? '退出专注' : '专注');
-      $('mode-label').textContent = t(local ? '段落源码' : '直接编辑 · Markdown');
       if (conflictDraft !== undefined) status('待处理冲突');
       else if (inFlight) status('同步中');
       else idleStatus();
       outlineDoc = undefined; headingSignature = ''; scheduleUI();
     }
     images.configure(settings.remoteImages, view?.dom);
-    document.documentElement.style.setProperty('--body-size', `${settings.fontSize}px`); document.documentElement.style.setProperty('--body-leading', `${settings.lineHeight}`); document.documentElement.style.setProperty('--content-width', `${settings.contentWidth}px`); $('document-name').textContent = message.name;
+    document.documentElement.style.setProperty('--body-size', `${settings.fontSize}px`); document.documentElement.style.setProperty('--body-leading', `${settings.lineHeight}`); document.documentElement.style.setProperty('--content-width', `${settings.contentWidth}px`); 
+    updateTheme(); updateMode();
+    document.body.classList.toggle('no-toolbar', settings.toolbar === false);
+    // Applies a change of file permissions to an open editor.
+    if (view && view.editable !== editable()) view.setProps({ editable });
     if (!view) {
       confirmed = message.text; version = message.version; initialize(message.text); idleStatus();
       const recovered = loadState();
@@ -417,6 +469,7 @@ function receive(message: HostMessage) {
       document.querySelector('[data-action="outline"]')!.setAttribute('aria-expanded', String(!$('outline').hidden));
       setContentZoom(recovered?.ui?.zoom);
       if (recovered?.ui?.focus) setFocusMode(true);
+      if (recovered?.ui?.locked && !settings.readOnly) setLocked(true);
       $('canvas').scrollTop = Number.isFinite(recovered?.scroll) ? Math.max(0, recovered.scroll) : 0;
       persistUI(); return;
     }
@@ -466,8 +519,12 @@ function receive(message: HostMessage) {
     acceptAfterRecovery = undefined;
     if (message.error) return;
     conflictDraft = undefined; $('conflict').hidden = true; updateDocument(confirmed);
-    view.setProps({ editable: () => !local && conflictDraft === undefined });
+    view.setProps({ editable });
     saveState({ base: undefined, draft: undefined, pending: false, version }); idleStatus();
+  } else if (message.type === 'annotations') {
+    annotations = message; showAnnotations();
+  } else if (message.type === 'linkTargets' || message.type === 'rename') {
+    questions.get(message.id)?.(message); questions.delete(message.id);
   } else if (message.type === 'images') {
     images.receive(message.urls);
   } else if (message.type === 'image') {
@@ -502,6 +559,7 @@ function topLevel(pos = view.state.selection.from) {
 function openSource(pos?: number) {
   if (local) { local.cm.focus(); return; }
   if (conflictDraft !== undefined) return;
+  if (locked()) { notify(settings.readOnly ? '此文件只读，无法编辑。' : '当前为只读模式，点击底部“只读”恢复编辑。'); return; }
   const block = topLevel(pos), saved = snapshot(), {text} = saved;
   const { from, to } = saved.range(block.index);
   const asLocal = (point: number) => text.slice(from, Math.max(from, Math.min(to, pmToSource(saved, point)))).replace(/\r\n/g,'\n').length;
@@ -511,8 +569,8 @@ function openSource(pos?: number) {
   const hint = document.createElement('span'); hint.textContent = t('Esc / Ctrl+Enter 返回排版'); const done = document.createElement('button'); done.textContent = t('完成'); done.onclick = () => closeSource(); header.append(hint, done); panel.append(header);
   const cm = sourceEditor(panel, text.slice(from, to), value => { if (local) { local.text = value.replace(/\n/g, source.eol); flush(); scheduleUI(); } }, () => closeSource(), history);
   local = { panel, cm, pos: block.pos, size: block.node.nodeSize, prefix: text.slice(0, from), suffix: text.slice(to), text: text.slice(from, to), selection: view.state.selection.from };
-  view.setProps({ editable: () => !local && conflictDraft === undefined }); view.updateState(view.state.apply(view.state.tr));
-  $('source-handle').hidden = true; $('bubble').hidden = true; $('mode-label').textContent = t('段落源码');
+  view.setProps({ editable }); view.updateState(view.state.apply(view.state.tr));
+  $('source-handle').hidden = true; $('bubble').hidden = true; updateMode();
   cm.dispatch({selection:{anchor, head},scrollIntoView:true});
   cm.focus(); scheduleUI();
 }
@@ -527,11 +585,13 @@ function closeSource(commit = true) {
     view.dispatch(view.state.tr.setSelection(TextSelection.between(at(anchor), at(selection))));
     flush();
   }
-  $('mode-label').textContent = t('直接编辑 · Markdown'); view.focus(); scheduleUI();
+  updateMode(); view.focus(); scheduleUI();
 }
 function sourceOffset(pos = view.state.selection.head) {
   return local ? local.prefix.length + local.cm.state.doc.sliceString(0,local.cm.state.selection.main.head,source.eol).length : pmToSource(snapshot(),pos);
 }
+/** Floating controls stay inside the page, whatever is above it. */
+function pageTop() { return $('canvas').getBoundingClientRect().top; }
 function scheduleUI() { cancelAnimationFrame(raf); raf = requestAnimationFrame(updateUI); }
 function updateUI() {
   if (!view) return;
@@ -553,6 +613,7 @@ function updateUI() {
   const selectedBlock = selection.$from.parent;
   $<HTMLSelectElement>('block-type').value = selectedBlock.type === schema.nodes.heading ? `h${selectedBlock.attrs.level}` : selectedBlock.type.name === 'code_block' ? 'code_block' : 'paragraph';
   $<HTMLSelectElement>('block-type').disabled = !!local || conflictDraft !== undefined;
+  for (const level of [1, 2, 3]) document.querySelector(`[data-action="h${level}"]`)!.setAttribute('aria-pressed', String(selectedBlock.type === schema.nodes.heading && selectedBlock.attrs.level === level));
   for (const [action, name] of [['bold', 'strong'], ['italic', 'em'], ['strike', 'strike'], ['code', 'code']]) {
     const mark = schema.marks[name];
     const pressed = selection.empty ? !!mark.isInSet(state.storedMarks ?? selection.$from.marks()) : state.doc.rangeHasMark(selection.from, selection.to, mark);
@@ -560,12 +621,37 @@ function updateUI() {
   }
   if (!$('find-bar').hidden) updateFindUI();
   $('table-tools').hidden = !isInTable(state) || !!local;
-  const bubble = $('bubble'); bubble.hidden = selection.empty || !!local || !view.hasFocus() || selection instanceof NodeSelection || suppressBubble;
+  const bubble = $('bubble'); bubble.hidden = selection.empty || !!local || !view.hasFocus() || selection instanceof NodeSelection || selection instanceof CellSelection || suppressBubble;
   if (!bubble.hidden) {
-    const coords = view.coordsAtPos(selection.from); bubble.style.top = `${Math.max(52, coords.top - 43)}px`; bubble.style.left = `${Math.max(12, Math.min(window.innerWidth - 250, coords.left))}px`;
+    const coords = view.coordsAtPos(selection.from); const above = coords.top - bubble.offsetHeight - 6;
+    // Near the top of a page without a toolbar there is only room below.
+    bubble.style.top = `${above >= pageTop() + 2 ? above : Math.min(window.innerHeight - bubble.offsetHeight - 34, view.coordsAtPos(selection.to).bottom + 6)}px`;
+    bubble.style.left = `${Math.max(8, Math.min(window.innerWidth - bubble.offsetWidth - 8, coords.left))}px`;
   }
-  const handle = $('source-handle'); handle.hidden = !!local || !view.hasFocus();
-  if (!handle.hidden) { const block = topLevel(); const dom = view.nodeDOM(block.pos) as HTMLElement; if (dom?.getBoundingClientRect) { const rect = dom.getBoundingClientRect(); handle.style.top = `${Math.max(64, rect.top)}px`; handle.style.left = `${Math.max(2, rect.left - 44)}px`; } }
+  const handle = $('source-handle'); handle.hidden = !!local || locked() || !view.hasFocus();
+  if (!handle.hidden) { const block = topLevel(); const dom = view.nodeDOM(block.pos) as HTMLElement; if (dom?.getBoundingClientRect) { const rect = dom.getBoundingClientRect(); handle.style.top = `${Math.max(pageTop() + 4, rect.top)}px`; handle.style.left = `${Math.max(0, rect.left - 32)}px`; } }
+  updateProblems();
+  if (gutterStale) { gutterStale = false; paintChanges(view, $('change-gutter')); }
+}
+function updateProblems() {
+  const problems = problemsIn(view.state), button = $('problems');
+  button.hidden = !problems.length;
+  if (!problems.length) return;
+  button.textContent = `⚠ ${problems.length}`;
+  button.dataset.severity = String(Math.min(...problems.map(p => p.severity)));
+  button.setAttribute('aria-label', english() ? `${problems.length} problems, go to the next one` : `${problems.length} 个问题，跳到下一个`);
+}
+function goToProblem(direction = 1) {
+  const problems = problemsIn(view.state), { from } = view.state.selection;
+  const next = direction > 0 ? problems.find(p => p.from > from) ?? problems[0] : problems.filter(p => p.from < from).at(-1) ?? problems.at(-1);
+  if (!next) { notify('没有发现问题。'); return; }
+  if (local) closeSource();
+  showPosition(next.from); notify(next.message);
+}
+function showPosition(pos: number) {
+  const unfold = unfoldAt(view.state, pos); if (unfold) view.dispatch(unfold);
+  // ProseMirror only scrolls to a selection that already has DOM focus.
+  view.focus(); view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))).scrollIntoView());
 }
 function updateOutline(filter: string) {
   const headings = $('headings');
@@ -588,9 +674,7 @@ function updateOutline(filter: string) {
       if (local) closeSource();
       const current = documentInfo(view.state.doc).headings[index];
       if (!current) return;
-      const target = TextSelection.near(view.state.doc.resolve(current.pos + 1));
-      // ProseMirror only scrolls to a selection that already has DOM focus.
-      view.focus(); view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+      showPosition(current.pos + 1);
       if (window.innerWidth <= 760) action('outline');
     };
     headings.append(button);
@@ -621,14 +705,53 @@ function updateActiveHeading() {
 function navigateHeading(slug: string) {
   let decoded: string; try { decoded = decodeURIComponent(slug); } catch { notify('此章节链接的编码无效。'); return; }
   const heading = documentInfo(view.state.doc).headings.find(h => h.slug === decoded);
-  if (heading) { view.focus(); view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(heading.pos + 1))).scrollIntoView()); }
+  if (heading) showPosition(heading.pos + 1);
   else notify('文档中没有找到这个章节。');
 }
-async function form(title: string, fields: { name: string; label: string; value?: string; required?: boolean }[]): Promise<Record<string,string> | undefined> {
+async function form(title: string, fields: { name: string; label: string; value?: string; required?: boolean; suggest?: boolean }[]): Promise<Record<string,string> | undefined> {
   const dialog = $<HTMLDialogElement>('form-dialog'); $('form-title').textContent = t(title); $('form-fields').replaceChildren();
-  for (const field of fields) { const label = document.createElement('label'); label.textContent = t(field.label); const input = document.createElement('input'); input.name = field.name; input.value = field.value ?? ''; input.required = !!field.required; label.append(input); $('form-fields').append(label); }
+  for (const field of fields) { const label = document.createElement('label'); label.textContent = t(field.label); const input = document.createElement('input'); input.name = field.name; input.value = field.value ?? ''; input.required = !!field.required; label.append(input); if (field.suggest) suggestTargets(input, label); $('form-fields').append(label); }
   dialog.returnValue = ''; dialog.showModal();
   return new Promise(resolve => dialog.addEventListener('close', () => { const result = dialog.returnValue === 'ok' ? Object.fromEntries(new FormData(dialog.querySelector('form')!).entries()) as Record<string,string> : undefined; resolve(result); }, { once: true }));
+}
+/** Complete workspace files, and headings behind `#`. */
+function suggestTargets(input: HTMLInputElement, parent: HTMLElement) {
+  const list = document.createElement('datalist'); list.id = 'link-targets';
+  input.setAttribute('list', list.id); input.autocomplete = 'off'; parent.append(list);
+  let timer: ReturnType<typeof setTimeout>, latest = 0;
+  const show = (items: { path: string; label: string }[]) => list.replaceChildren(...items.map(({ path, label }) => new Option(label === path ? '' : label, path)));
+  const update = async () => {
+    const query = input.value, turn = ++latest;
+    if (/^[a-z][\w+.-]*:/i.test(query)) return show([]);
+    if (query.startsWith('#')) {
+      const wanted = query.slice(1).toLowerCase();
+      return show(documentInfo(view.state.doc).headings.filter(h => h.slug.includes(wanted) || h.text.toLowerCase().includes(wanted)).slice(0, 40).map(h => ({ path: '#' + h.slug, label: h.text })));
+    }
+    const { items } = await ask<'linkTargets'>({ type: 'linkTargets', query });
+    if (turn === latest && input.isConnected) show(items);
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(() => void update(), 120); });
+  void update();
+}
+async function rename() {
+  if (local || conflictDraft !== undefined) return;
+  if (locked()) { notify('当前为只读模式，点击底部“只读”恢复编辑。'); return; }
+  readDOMSelection();
+  if (inFlight || composing || operations.history || currentText() !== confirmed) { notify('正在同步，请稍后重试。'); return; }
+  const { $head } = view.state.selection, saved = snapshot(), at = version;
+  let offset = pmToSource(saved, $head.pos);
+  // A link is renamed at its target, which only exists in the source.
+  if ([$head.nodeBefore, $head.nodeAfter].some(node => node && schema.marks.link.isInSet(node.marks))) {
+    const block = saved.range($head.index(0)), target = saved.text.indexOf('](', offset);
+    if (target >= 0 && target < block.to) offset = target + 2;
+  }
+  const found = await ask<'rename'>({ type: 'rename', version: at, offset });
+  if (found.name === undefined) { notify(found.error ?? ''); return; }
+  const values = await form('重命名', [{ name: 'name', label: '新名称（指向它的链接会一起更新）', value: found.name, required: true }]);
+  if (!values || values.name === found.name) return;
+  const done = await ask<'rename'>({ type: 'rename', version: at, offset, name: values.name });
+  if (done.error) notify(done.error); else notify('已重命名，相关链接已更新。');
+  view.focus();
 }
 async function editLink() {
   if (local) closeSource();
@@ -645,7 +768,7 @@ async function editLink() {
     from = $from.posAtIndex(first); to = $from.posAtIndex(end);
   }
   const label = doc.textBetween(from, to, '\n');
-  const values = await form('编辑链接', [{ name:'text', label:'显示文字', value: label }, { name:'url', label:'链接地址（留空移除链接）', value: mark?.attrs.href }, { name:'title', label:'标题', value: mark?.attrs.title }]);
+  const values = await form('编辑链接', [{ name:'text', label:'显示文字', value: label }, { name:'url', label:'链接地址（留空移除链接）', value: mark?.attrs.href, suggest: true }, { name:'title', label:'标题', value: mark?.attrs.title }]);
   if (!values) return;
   if (doc !== view.state.doc || conflictDraft !== undefined) { notify('文档已变化，请重新选择链接。'); return; }
   const tr = view.state.tr;
@@ -661,7 +784,7 @@ async function editLink() {
 }
 async function editImage(pos?: number) {
   const doc = view.state.doc, node = pos === undefined ? undefined : doc.nodeAt(pos);
-  const values = await form(node ? '编辑图片' : '插入图片', [{ name:'src', label:'路径或 URL', value: node?.attrs.src, required:true }, { name:'alt', label:'替代文字', value: node?.attrs.alt }, { name:'title', label:'标题', value: node?.attrs.title }]);
+  const values = await form(node ? '编辑图片' : '插入图片', [{ name:'src', label:'路径或 URL', value: node?.attrs.src, required:true, suggest: true }, { name:'alt', label:'替代文字', value: node?.attrs.alt }, { name:'title', label:'标题', value: node?.attrs.title }]);
   if (!values) return;
   if (doc !== view.state.doc || conflictDraft !== undefined) { notify('文档已变化，请重新选择图片位置。'); return; }
   const title = values.title || null;
@@ -697,9 +820,12 @@ let slashInsert = false;
 function showInsert(slash = false) {
   const menu = $('insert-menu'); slashInsert = slash; menu.replaceChildren();
   for (const [id, label, key] of insertions) { const button = document.createElement('button'); button.setAttribute('role','menuitem'); const text = document.createElement('span'); text.textContent = english() && id === 'heading' ? 'Heading' : t(label); const hint = document.createElement('kbd'); hint.textContent = t(key); button.append(text,hint); button.onclick = () => { menu.hidden = true; if (slashInsert && view.state.selection.$from.parent.textContent === '/') view.dispatch(view.state.tr.delete(view.state.selection.from - 1, view.state.selection.from)); void insert(id); }; menu.append(button); }
-  menu.hidden = false; let left = 160, top = 52;
-  if (slash) { const c = view.coordsAtPos(view.state.selection.from); left = c.left; top = c.bottom + 6; }
-  menu.style.left = `${Math.min(window.innerWidth - 240, Math.max(8, left))}px`; menu.style.top = `${Math.min(window.innerHeight - 350, Math.max(52, top))}px`;
+  menu.hidden = false;
+  // Without the toolbar the menu belongs to the caret, like after typing `/`.
+  const button = document.querySelector('.toolbar [data-action="insert"]')!.getBoundingClientRect();
+  let left = button.left, top = button.bottom + 4;
+  if (slash || !button.width) { const c = view.coordsAtPos(view.state.selection.from); left = c.left; top = c.bottom + 6; }
+  menu.style.left = `${Math.min(window.innerWidth - 240, Math.max(8, left))}px`; menu.style.top = `${Math.min(window.innerHeight - 350, Math.max(pageTop() + 4, top))}px`;
   if (!slash) menu.querySelector('button')?.focus();
 }
 function run(command: import('@milkdown/kit/prose/state').Command) { const ok = command(view.state, view.dispatch, view); view.focus(); return ok; }
@@ -829,6 +955,7 @@ function focusMatch(index: number, scroll = true) {
   const match = all[currentMatch];
   suppressBubble = true;
   const savedScroll = $('canvas').scrollTop;
+  const unfold = unfoldAt(view.state, match.from); if (unfold) view.dispatch(unfold.setMeta(findKey, true));
   const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, match.from, match.to)).setMeta(findKey, true);
   view.dispatch(tr);
   $('canvas').scrollTop = savedScroll;
@@ -910,16 +1037,32 @@ function replace(all: boolean) {
     }
   }
 }
+const viewing = new Set(['outline','find','toggle-replace','close-find','find-prev','find-next','match-case','match-word','match-code','native','focus','help','copy-markdown','reset-zoom','readOnly','theme','toolbar','nextProblem','open-changes']);
+/** A second click takes the text out of the list or quote again. */
+function toggleWrapper(id: string) {
+  const type = schema.nodes[{ bullet: 'bullet_list', ordered: 'ordered_list', quote: 'blockquote' }[id]!];
+  const { $from } = view.state.selection;
+  for (let d = $from.depth; d > 0; d--) if ($from.node(d).type === type) { run(id === 'quote' ? lift : liftListItem(schema.nodes.list_item)); return; }
+  void insert(id);
+}
 function action(id: string) {
-  if (conflictDraft !== undefined && !['outline','find','find-replace','toggle-replace','close-find','find-prev','find-next','match-case','match-word','match-code','native','focus','help','copy-markdown'].includes(id)) { notify('请先比较并处理文档冲突。'); return; }
-  if (['bullet','ordered','quote'].includes(id)) { void insert(id); return; }
+  if (conflictDraft !== undefined && !['outline','find','find-replace','toggle-replace','close-find','find-prev','find-next','match-case','match-word','match-code','native','focus','help','copy-markdown','theme','toolbar','open-changes'].includes(id)) { notify('请先比较并处理文档冲突。'); return; }
+  if (locked() && !viewing.has(id)) { notify(settings.readOnly ? '此文件只读，无法编辑。' : '当前为只读模式，点击底部“只读”恢复编辑。'); return; }
+  if (['bullet','ordered','quote'].includes(id)) { toggleWrapper(id); return; }
+  if (/^h[1-6]$/.test(id)) { const level = +id[1], { parent } = view.state.selection.$from; run(parent.type === schema.nodes.heading && parent.attrs.level === level ? setBlockType(schema.nodes.paragraph) : setBlockType(schema.nodes.heading, { level })); return; }
   if (id.startsWith('align-')) { run(alignColumn(id.slice(6))); return; }
-  const commands: Record<string, import('@milkdown/kit/prose/state').Command> = { bold:toggleMark(schema.marks.strong), italic:toggleMark(schema.marks.em), strike:toggleMark(schema.marks.strike), code:toggleMark(schema.marks.code), 'row-add':addRowAfter, 'col-add':addColumnAfter, 'row-delete':deleteRow, 'col-delete':deleteColumn, 'table-delete':deleteTable };
+  const commands: Record<string, import('@milkdown/kit/prose/state').Command> = { bold:toggleInline('strong'), italic:toggleInline('em'), strike:toggleInline('strike'), code:toggleMark(schema.marks.code), 'row-add':addRowAfter, 'col-add':addColumnAfter, 'row-delete':deleteRow, 'col-delete':deleteColumn, 'table-delete':deleteTable };
   if (commands[id]) { if (local) closeSource(); run(commands[id]); return; }
   switch (id) {
     case 'outline': $('outline').hidden = !$('outline').hidden; document.querySelector('[data-action="outline"]')!.setAttribute('aria-expanded', String(!$('outline').hidden)); persistUI(); scheduleUI(); break;
     case 'focus': setFocusMode(!focusMode); view.focus(); break;
     case 'reset-zoom': wheelZoomDelta = 0; setContentZoom(100); break;
+    case 'readOnly': setLocked(!userLocked); break;
+    case 'theme': send({ type: 'setting', name: 'theme', value: nextTheme() }); break;
+    case 'toolbar': send({ type: 'setting', name: 'toolbar', value: settings.toolbar === false }); break;
+    case 'nextProblem': goToProblem(); break;
+    case 'open-changes': send({ type: 'openChanges' }); break;
+    case 'rename': void rename(); break;
     case 'help': $<HTMLDialogElement>('help-dialog').showModal(); break;
     case 'copy-markdown': send({ type: 'copy', text: conflictDraft ?? currentText() }); break;
     case 'undo': history(false); break;
@@ -985,7 +1128,8 @@ $('canvas').addEventListener('scroll', () => {
   clearTimeout(scrollSaveTimer); scrollSaveTimer = setTimeout(persistUI, 300);
 }, { passive: true });
 window.addEventListener('resize', scheduleUI);
-new ResizeObserver(sizeZoomedContent).observe($('editor'));
+// Images, diagrams and folding move everything below them.
+new ResizeObserver(() => { sizeZoomedContent(); gutterStale = true; scheduleUI(); }).observe($('editor'));
 $('outline-filter').addEventListener('input', scheduleUI);
 $('block-type').addEventListener('change', () => {
   const value = $<HTMLSelectElement>('block-type').value;
@@ -1024,6 +1168,7 @@ document.addEventListener('keydown', e => {
   const matchKey = (letter: string, code: string) => key === letter || ((e.key === 'Process' || e.altKey) && e.code === code);
   if (mod && e.shiftKey && ((settings.focusShortcut !== false && matchKey('f', 'KeyF')) || matchKey('o', 'KeyO'))) { e.preventDefault(); action(matchKey('f', 'KeyF') ? 'focus' : 'outline'); return; }
   if (mod && !e.shiftKey && !e.altKey && (matchKey('f', 'KeyF') || matchKey('h', 'KeyH'))) { e.preventDefault(); action(matchKey('h', 'KeyH') ? 'find-replace' : 'find'); return; }
+  if (e.key === 'F8') { e.preventDefault(); goToProblem(e.shiftKey ? -1 : 1); return; }
   if (!$('find-bar').hidden) {
     if (e.key === 'F3') { e.preventDefault(); findNext(e.shiftKey ? -1 : 1); return; }
     if (e.altKey && !mod && matchKey('c', 'KeyC')) { e.preventDefault(); action('match-case'); return; }

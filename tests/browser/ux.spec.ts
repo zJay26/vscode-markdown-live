@@ -8,22 +8,23 @@ async function open(page: Page, source: string) {
   await expect.poll(() => text(page)).toBe(source);
 }
 
-test('compact split layouts keep both toolbars reachable without horizontal scroll', async ({ page }) => {
+test('the optional toolbar stays one short row without horizontal scroll', async ({ page }) => {
   await open(page, '# Split view\n\n正文\n');
-  for (const width of [1200, 850, 760, 640, 480, 360]) {
+  for (const width of [1200, 850, 760, 640, 600, 480, 440, 360]) {
     await page.setViewportSize({ width, height: 780 });
-    const sizes = await page.evaluate(() => ['.toolbar', '#format-bar'].map(selector => {
-      const el = document.querySelector(selector)!;
-      return { height: el.clientHeight, overflow: el.scrollWidth - el.clientWidth };
-    }));
-    expect(sizes.map(s => s.overflow)).toEqual([0, 0]);
-    if (width <= 760) expect(sizes[0].height + sizes[1].height).toBeLessThanOrEqual(80);
+    const size = await page.evaluate(() => {
+      const el = document.querySelector('.toolbar')!, footer = document.querySelector('footer')!;
+      return { height: el.getBoundingClientRect().height, overflow: el.scrollWidth - el.clientWidth, footer: footer.getBoundingClientRect().height, below: footer.scrollWidth - footer.clientWidth };
+    });
+    expect(size, String(width)).toEqual({ height: expect.any(Number), overflow: 0, footer: expect.any(Number), below: 0 });
+    expect(size.height).toBeLessThanOrEqual(36); expect(size.footer).toBeLessThanOrEqual(26);
   }
   await page.getByRole('button', { name: '段落源码', exact: true }).click();
   await expect(page.locator('.source-panel')).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '专注', exact: true }).click();
   await expect(page.getByRole('button', { name: '退出专注', exact: true })).toBeVisible();
+  await expect(page.locator('.toolbar')).toBeHidden();
   expect(await text(page)).toBe('# Split view\n\n正文\n');
 });
 
@@ -156,7 +157,6 @@ test('English controls switch live without translating document text, filenames 
   }, { language, text: source });
   await setLanguage('en');
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-  await expect(page.locator('#document-name')).toHaveText('段落源码');
   await expect(page.locator('.markdown-content h1')).toHaveText('大纲');
   await expect(page.locator('.markdown-content p').first()).toHaveText('段落源码');
   await expect(page.locator('.code-block code')).toHaveText('const value = "复制";');
@@ -188,13 +188,13 @@ test('keyboard hints use macOS bindings and respect the focus shortcut setting',
     } }));
   }, { focusShortcut, text: source });
   await configure(false);
-  await expect(page.locator('[data-action="focus"]')).toHaveAttribute('title', 'Focus mode');
+  await expect(page.locator('.toolbar [data-action="focus"]')).toHaveAttribute('title', 'Focus mode');
   await expect(page.locator('[data-action="find"]')).toHaveAttribute('title', 'Find and replace (Cmd+F)');
   await page.getByRole('button', { name: 'Keyboard shortcuts' }).click();
   await expect(page.locator('#focus-shortcut')).toBeHidden();
   await configure(true);
   await expect(page.locator('#focus-shortcut')).toBeVisible();
   await expect(page.locator('#focus-shortcut')).toContainText('Cmd');
-  await expect(page.locator('[data-action="focus"]')).toHaveAttribute('title', 'Focus mode (Cmd+Shift+F)');
+  await expect(page.locator('.toolbar [data-action="focus"]')).toHaveAttribute('title', 'Focus mode (Cmd+Shift+F)');
   expect(await text(page)).toBe(source);
 });

@@ -19,7 +19,7 @@ const port=portProbe.address().port;
 await new Promise((resolve,reject)=>portProbe.close(error=>error?reject(error):resolve()));
 await mkdir(workspace,{recursive:true});
 await mkdir(workspace+'/.vscode',{recursive:true});
-await writeFile(workspace+'/.vscode/settings.json', JSON.stringify({'markdownLive.language':'zh'}));
+await writeFile(workspace+'/.vscode/settings.json', JSON.stringify({'markdownLive.language':'zh','git.openRepositoryInParentFolders':'never'}));
 await mkdir('artifacts',{recursive:true});
 await rm(`${workspace}/ui-finish.signal`,{force:true});
 await build({entryPoints:['tests/host/ui-suite.ts'],bundle:true,platform:'node',format:'cjs',external:['vscode'],outfile:'dist/ui-tests.cjs'});
@@ -48,7 +48,7 @@ try{
         if(!titleActions[0]?.label?.startsWith('Markdown Live:'))throw new Error(`Markdown Live must be the first title action: ${JSON.stringify(titleActions)}`);
         if(!/markdown-live-icon\.png/.test(titleActions[0].icon))throw new Error('Packaged Markdown Live icon did not load');
         await toolbar.screenshot({path:`artifacts/${prefix}-title-actions.png`});
-        await candidate.locator('.monaco-editor textarea.inputarea').first().focus();
+        await candidate.locator('.monaco-editor :is(textarea.inputarea, .native-edit-context)').first().focus();
         await candidate.keyboard.press('Control+Shift+v');openedFromShortcut=true;break;
       }
     }
@@ -60,12 +60,33 @@ try{
     if(frame)break;await new Promise(r=>setTimeout(r,500));
   }
   if(!frame)throw new Error('Packaged webview did not render');
+  // Notices about the test environment would cover the controls in the footer.
+  await page.addStyleTag({content:'.notifications-toasts{display:none!important}'});
+  // The document has the whole tab; VS Code's own title bar has the commands.
+  await expect(frame.locator('.toolbar')).toBeHidden();
+  const firstLine=(await frame.locator('.markdown-content > *').first().evaluate(element=>element.getBoundingClientRect().top));
+  if(firstLine>45)throw new Error(`The first line starts ${firstLine}px below the tab bar`);
+  const side=await frame.locator('#canvas').evaluate(element=>[element.getBoundingClientRect().left,innerWidth-element.getBoundingClientRect().right]);
+  if(side.some(gap=>gap>1))throw new Error(`Unused margins beside the page: ${side}`);
+  const titleCommand=name=>page.getByRole('button',{name});
+  for(const name of [/(?:切换大纲|Toggle Outline)/,/(?:插入内容|: Insert)/,/(?:切换专注模式|Toggle Focus Mode)/])await expect(titleCommand(name).first()).toBeVisible();
+  await page.screenshot({path:`artifacts/${prefix}-default.png`});
+  await titleCommand(/(?:显示或隐藏工具栏|Toggle Toolbar)/).first().click();
+  await expect(frame.locator('.toolbar')).toBeVisible();
   const readableLabel = await frame.locator('#block-type').evaluate(element => {
     const style = getComputedStyle(element);
     const contentHeight = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
     return contentHeight >= parseFloat(style.fontSize);
   });
   if (!readableLabel) throw new Error('The paragraph style dropdown clips its selected label');
+  const background=()=>frame.locator('#editor').evaluate(element=>getComputedStyle(element).backgroundColor);
+  const followed=await background();
+  await frame.locator('#theme-toggle').click();
+  await expect.poll(background).not.toBe(followed);
+  await frame.locator('.formula-preview svg .node').first().waitFor({timeout:15000});
+  await page.screenshot({path:`artifacts/${prefix}-theme.png`});
+  await frame.locator('#theme-toggle').click(); await expect.poll(background).toBe(followed);
+  await frame.locator('#theme-toggle').click(); await expect(frame.locator('#theme-label')).toHaveText('跟随 VS Code');
   await frame.locator('#content-zoom').click();
   await frame.evaluate(()=>{window.testHostEvents=[];window.addEventListener('message',event=>{const {type,dirty,success,version}=event.data??{};window.testHostEvents.push({time:performance.now(),type,dirty,success,version});});});
   const initial=await readFile(`${workspace}/界面验证.md`,'utf8');
@@ -109,7 +130,7 @@ try{
   await expect(outlineFilter).toHaveValue('研究');
   await expect(frame.locator('#headings button')).toHaveCount(1);
   await frame.getByRole('button',{name:'专注',exact:true}).click();
-  await expect(frame.locator('#format-bar')).toBeHidden();
+  await expect(frame.locator('.toolbar')).toBeHidden();
   await frame.getByRole('button',{name:'退出专注',exact:true}).click();
   await outlineFilter.click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace');
   await expect(outlineFilter).toHaveValue('');
@@ -122,7 +143,7 @@ try{
   await expect(frame.locator('#notice')).not.toContainText('尚未保存');
   await page.screenshot({path:`artifacts/vscode-${remote?'wsl-':''}installed.png`});
   await writeFile(`artifacts/${prefix}-protocol.json`,JSON.stringify(await frame.evaluate(()=>window.testHostEvents),null,2));
-  await writeFile(`artifacts/${prefix}-report.json`,JSON.stringify({passed:true,remote,verifiedAt:new Date().toISOString(),installedExtension:extensionPath,titleActions,checks:['Unified PNG icon is first in the editor title actions','Ctrl+Shift+V opens Markdown Live with the built-in Markdown binding active','packaged webview loads','paragraph style dropdown shows its full label','Ctrl+wheel zooms only content without edits or dirty state','rendered text edit persists at 150% zoom','dirty and saved status follow the real document','Mermaid lazy chunks render','local source opens and closes at 150% zoom','zoom control resets content to 100%','outline filters document headings','focus mode hides and restores tools','clipboard image event writes a PNG and loads it through webview URI'],sample:saved},null,2));
+  await writeFile(`artifacts/${prefix}-report.json`,JSON.stringify({passed:true,remote,verifiedAt:new Date().toISOString(),installedExtension:extensionPath,titleActions,checks:['Unified PNG icon is first in the editor title actions','Ctrl+Shift+V opens Markdown Live with the built-in Markdown binding active','packaged webview loads','the document starts at the top and the title bar has the commands','the toolbar can be shown','the theme button overrides and restores the VS Code theme','paragraph style dropdown shows its full label','Ctrl+wheel zooms only content without edits or dirty state','rendered text edit persists at 150% zoom','dirty and saved status follow the real document','Mermaid lazy chunks render','local source opens and closes at 150% zoom','zoom control resets content to 100%','outline filters document headings','focus mode hides and restores tools','clipboard image event writes a PNG and loads it through webview URI'],sample:saved},null,2));
 }finally{
   await writeFile(`${workspace}/ui-finish.signal`,'done');await browser?.close();await writeFile(`artifacts/${prefix}-log.txt`,logs);
 }

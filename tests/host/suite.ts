@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 
 export async function run() {
   const report: {name:string;passed:boolean;error?:string}[]=[];
@@ -133,6 +134,105 @@ export async function run() {
   await check('custom editor opens without changing file',async()=>{
     const before=doc.getText();await vscode.commands.executeCommand('vscode.openWith',uri,'markdownLive.editor');
     await new Promise(resolve=>setTimeout(resolve,2000));assert.equal(doc.getText(),before);assert.equal(doc.isDirty,false);
+  });
+  // Everything below observes the messages for a real, open custom editor.
+  const posted: any[] = [], post = provider.post.bind(provider);
+  provider.post = (target: any, message: any) => { posted.push(message); post(target, message); };
+  const waitFor = async (what: string, find: () => any, ms = 20000) => {
+    for (const end = Date.now() + ms; Date.now() < end;) { const value = find(); if (value) return value; await new Promise(r => setTimeout(r, 100)); }
+    throw new Error(`Timed out: ${what}. Last messages: ${JSON.stringify(posted.slice(-3)).slice(0, 600)}`);
+  };
+  const latest = (type: string) => posted.filter(m => m.type === type).at(-1);
+  const guide = vscode.Uri.joinPath(folder, 'guide.md'), other = vscode.Uri.joinPath(folder, 'docs', 'other page.md');
+  const committed = '# Guide\n\nfirst\n\nsecond\n\nthird\n\n[link](docs/other%20page.md#part)\n\n[self](#guide)\n';
+  await vscode.workspace.fs.writeFile(guide, new TextEncoder().encode(committed));
+  await vscode.workspace.fs.writeFile(other, new TextEncoder().encode('# Other\n\n```\n# not a heading\n```\n\n## Part\n\n## Part\n'));
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: folder.fsPath, stdio: 'pipe' });
+  git('init', '-q'); git('add', 'guide.md', 'docs'); git('commit', '-qm', 'base');
+  await vscode.commands.executeCommand('git.openRepository', folder.fsPath);
+  const target = await vscode.workspace.openTextDocument(guide);
+  await vscode.commands.executeCommand('vscode.openWith', guide, 'markdownLive.editor');
+  await waitFor('document', () => latest('document'));
+  const live = provider.sessionFor(target), livePanel = [...live.panels][0] as any;
+  const apply = async (change: (edit: vscode.WorkspaceEdit) => void) => { const edit = new vscode.WorkspaceEdit(); change(edit); assert.ok(await vscode.workspace.applyEdit(edit)); };
+
+  await check('uncommitted changes are reported against the Git index', async () => {
+    await apply(edit => {
+      edit.insert(guide, target.positionAt(target.getText().indexOf('second')), 'new line\n\n');
+      edit.replace(guide, new vscode.Range(target.positionAt(target.getText().indexOf('third')), target.positionAt(target.getText().indexOf('third') + 5)), 'changed');
+    });
+    const found = await waitFor('changes', () => { const m = latest('annotations'); return m?.version === target.version && m.changes.length === 2 && m; });
+    const text = target.getText();
+    assert.deepEqual(found.changes.map((c: any) => [c.kind, text.slice(c.from, c.to)]), [['added', 'new line'], ['modified', 'changed']]);
+  });
+  await check('staging moves the baseline', async () => {
+    await target.save(); git('add', 'guide.md');
+    await vscode.commands.executeCommand('git.refresh');
+    await waitFor('no changes', () => { const m = latest('annotations'); return m?.version === target.version && m.changes.length === 0; });
+  });
+  await check('dead links and problems from other extensions reach the editor', async () => {
+    const collection = vscode.languages.createDiagnosticCollection('test');
+    const at = (text: string) => { const from = target.getText().indexOf(text); return new vscode.Range(target.positionAt(from), target.positionAt(from + text.length)); };
+    await apply(edit => edit.insert(guide, target.positionAt(target.getText().length), '\n[broken](missing-file.md) [gone](docs/other%20page.md#nope) ![x](docs/none.png) `[code](no.md)`\n'));
+    collection.set(guide, [new vscode.Diagnostic(at('second'), 'from a linter', vscode.DiagnosticSeverity.Information)]);
+    const found = await waitFor('problems', () => { const m = latest('annotations'); return m?.version === target.version && m.problems.length === 4 && m; });
+    assert.deepEqual(found.problems.map((p: any) => [target.getText().slice(p.from, p.to), p.severity]), [['second', 2], ['missing-file.md', 1], ['docs/other%20page.md#nope', 1], ['docs/none.png', 1]]);
+    collection.dispose();
+    await vscode.workspace.getConfiguration('markdownLive').update('checkLinks', false, vscode.ConfigurationTarget.Workspace);
+    await waitFor('no problems', () => latest('annotations').problems.length === 0);
+    await vscode.workspace.getConfiguration('markdownLive').update('checkLinks', undefined, vscode.ConfigurationTarget.Workspace);
+  });
+  await check('renaming a heading updates links to it', async () => {
+    const offset = target.getText().indexOf('Guide');
+    await provider.handleMessage(live, livePanel, { type: 'rename', id: 'ask', version: target.version, offset });
+    assert.equal(latest('rename').name, 'Guide', JSON.stringify(latest('rename')));
+    await provider.handleMessage(live, livePanel, { type: 'rename', id: 'do', version: target.version, offset, name: 'New Title' });
+    assert.equal(latest('rename').error, undefined);
+    assert.ok(target.getText().startsWith('# New Title\n')); assert.ok(target.getText().includes('[self](#new-title)'));
+    await provider.handleMessage(live, livePanel, { type: 'rename', id: 'none', version: target.version, offset: target.getText().indexOf('second') });
+    assert.ok(latest('rename').error);
+    await provider.handleMessage(live, livePanel, { type: 'rename', id: 'old', version: target.version - 1, offset });
+    assert.ok(latest('rename').error);
+  });
+  await check('link targets list workspace files and headings of other files', async () => {
+    await provider.handleMessage(live, livePanel, { type: 'linkTargets', id: 'files', query: 'other' });
+    assert.deepEqual(latest('linkTargets').items.map((i: any) => i.path), ['docs/other%20page.md']);
+    await provider.handleMessage(live, livePanel, { type: 'linkTargets', id: 'heads', query: 'docs/other%20page.md#par' });
+    assert.deepEqual(latest('linkTargets').items.map((i: any) => i.path), ['docs/other%20page.md#part', 'docs/other%20page.md#part-1']);
+    await provider.handleMessage(live, livePanel, { type: 'linkTargets', id: 'out', query: '../../etc/passwd.md#x' });
+    assert.deepEqual(latest('linkTargets').items, []);
+  });
+  await check('theme and toolbar buttons change the settings and reach the editor', async () => {
+    for (const [name, value] of [['theme', 'dark'], ['toolbar', true]] as const) {
+      await provider.handleMessage(live, livePanel, { type: 'setting', name, value });
+      await waitFor(name, () => latest('document').settings[name] === value);
+      await vscode.workspace.getConfiguration('markdownLive').update(name, undefined, vscode.ConfigurationTarget.Global);
+    }
+    await waitFor('defaults', () => latest('document').settings.theme === 'auto' && latest('document').settings.toolbar === false);
+    const before = posted.length;
+    await provider.handleMessage(live, livePanel, { type: 'setting', name: 'assetsDirectory', value: '../' });
+    assert.equal(posted.slice(before)[0].type, 'error');
+  });
+  await check('default editor can be switched on and off, and Git diffs stay textual', async () => {
+    await target.save();
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+    await vscode.commands.executeCommand('markdownLive.setDefault');
+    await vscode.commands.executeCommand('vscode.open', other);
+    await waitFor('custom tab', () => (vscode.window.tabGroups.activeTabGroup.activeTab?.input as any)?.viewType === 'markdownLive.editor');
+    await vscode.commands.executeCommand('git.openChange', guide);
+    const tab = await waitFor('diff tab', () => vscode.window.tabGroups.activeTabGroup.activeTab?.input instanceof vscode.TabInputTextDiff && vscode.window.tabGroups.activeTabGroup.activeTab);
+    assert.ok(tab);
+    await vscode.commands.executeCommand('markdownLive.setDefault');
+    assert.deepEqual(vscode.workspace.getConfiguration('workbench').inspect('editorAssociations')?.globalValue ?? {}, {});
+    await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+  });
+  await check('a read-only file opens locked', async () => {
+    const fs = await import('node:fs'), locked = vscode.Uri.joinPath(folder, 'locked.md');
+    fs.rmSync(locked.fsPath, { force: true }); fs.writeFileSync(locked.fsPath, 'text\n'); fs.chmodSync(locked.fsPath, 0o444);
+    await vscode.commands.executeCommand('vscode.openWith', locked, 'markdownLive.editor');
+    const message = await waitFor('locked document', () => posted.filter(m => m.type === 'document' && m.name === 'locked.md').at(-1));
+    // Root may write to any file, so nothing is locked there.
+    if (process.getuid?.() !== 0) assert.equal(message.settings.readOnly, true); else assert.equal(typeof message.settings.readOnly, 'boolean');
   });
   const data={vscode:vscode.version,remoteName:vscode.env.remoteName??null,platform:process.platform,report};
   await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(folder,'host-report.json'),new TextEncoder().encode(JSON.stringify(data,null,2)));

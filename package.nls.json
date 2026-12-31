@@ -17,5 +17,18 @@
   "markdownLive.language": "Visual editor language. Auto follows the VS Code display language.",
   "markdownLive.remoteImages": "In trusted workspaces, load HTTPS images automatically, ask before loading each image, or block all remote images.",
   "markdownLive.usePreviewShortcut": "Open Markdown Live with Ctrl+Shift+V (Cmd+Shift+V on macOS). Disable to keep the built-in preview shortcut.",
-  "markdownLive.focusShortcut": "Use Ctrl+Shift+F (Cmd+Shift+F on macOS) for Focus Mode inside Markdown Live."
+  "markdownLive.focusShortcut": "Use Ctrl+Shift+F (Cmd+Shift+F on macOS) for Focus Mode inside Markdown Live.",
+  "command.insert": "Markdown Live: Insert",
+  "command.toolbar": "Markdown Live: Toggle Toolbar",
+  "command.theme": "Markdown Live: Toggle Light/Dark",
+  "command.readOnly": "Markdown Live: Toggle Read-Only",
+  "command.rename": "Markdown Live: Rename Heading or Link",
+  "command.nextProblem": "Markdown Live: Go to Next Problem",
+  "command.setDefault": "Markdown Live: Use as Default Markdown Editor (Run Again to Undo)",
+  "markdownLive.theme": "Light or dark appearance of the editor. The theme button in the editor footer changes it too.",
+  "markdownLive.theme.auto": "Follow the VS Code theme",
+  "markdownLive.theme.light": "Always light",
+  "markdownLive.theme.dark": "Always dark",
+  "markdownLive.toolbar": "Show a one-line formatting toolbar above the document. When off, use the VS Code title bar buttons, the toolbar on selected text and the / menu.",
+  "markdownLive.checkLinks": "Mark links and images that point to a missing file or heading."
 }

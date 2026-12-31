@@ -93,6 +93,13 @@ export function paste(view: EditorView, plain: string, html = '', mode: PasteMod
     }
     return true;
   }
+  // A link copied onto selected words turns them into the link.
+  const url = plain.trim(), { $from, $to, empty } = state.selection;
+  if (mode === 'auto' && !empty && /^(?:https?:\/\/|mailto:)[^\s<>]+$/i.test(url) && $from.sameParent($to) && $from.parent.inlineContent
+      && state.doc.textBetween($from.pos, $to.pos).trim() && !/^\S+:\/\/\S+$/.test(state.doc.textBetween($from.pos, $to.pos).trim())) {
+    view.dispatch(state.tr.removeMark($from.pos, $to.pos, schema.marks.link).addMark($from.pos, $to.pos, schema.marks.link.create({ href: url })));
+    return true;
+  }
   if (mode === 'auto' && html.includes('data-pm-slice')) return false;
   // Tab-indented prose and pasted code are not necessarily a spreadsheet.
   const lines = plain.trimEnd().split(/\r?\n/);

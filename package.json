@@ -2,7 +2,7 @@
   "name": "markdown-live-zjay",
   "displayName": "Markdown Live by zJay",
   "description": "Edit rendered Markdown directly in VS Code. 直接编辑 Markdown，支持局部源码、公式、图表和脚注。",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "zJay",
   "author": {
     "name": "zJay",
@@ -49,6 +49,24 @@
           },
           {
             "filenamePattern": "*.markdown"
+          },
+          {
+            "filenamePattern": "*.mkd"
+          },
+          {
+            "filenamePattern": "*.mdwn"
+          },
+          {
+            "filenamePattern": "*.mdown"
+          },
+          {
+            "filenamePattern": "*.markdn"
+          },
+          {
+            "filenamePattern": "*.mdtxt"
+          },
+          {
+            "filenamePattern": "*.mdtext"
           }
         ],
         "priority": "option"
@@ -63,17 +81,20 @@
       {
         "command": "markdownLive.source",
         "title": "%command.source%",
-        "enablement": "activeCustomEditorId == markdownLive.editor"
+        "enablement": "activeCustomEditorId == markdownLive.editor",
+        "icon": "$(go-to-file)"
       },
       {
         "command": "markdownLive.outline",
         "title": "%command.outline%",
-        "enablement": "activeCustomEditorId == markdownLive.editor"
+        "enablement": "activeCustomEditorId == markdownLive.editor",
+        "icon": "$(list-tree)"
       },
       {
         "command": "markdownLive.focus",
         "title": "%command.focus%",
-        "enablement": "activeCustomEditorId == markdownLive.editor"
+        "enablement": "activeCustomEditorId == markdownLive.editor",
+        "icon": "$(screen-full)"
       },
       {
         "command": "markdownLive.find",
@@ -104,6 +125,44 @@
         "command": "markdownLive.pasteTable",
         "title": "%command.pasteTable%",
         "enablement": "activeCustomEditorId == markdownLive.editor"
+      },
+      {
+        "command": "markdownLive.insert",
+        "title": "%command.insert%",
+        "enablement": "activeCustomEditorId == markdownLive.editor",
+        "icon": "$(add)"
+      },
+      {
+        "command": "markdownLive.toolbar",
+        "title": "%command.toolbar%",
+        "enablement": "activeCustomEditorId == markdownLive.editor",
+        "icon": "$(text-size)"
+      },
+      {
+        "command": "markdownLive.theme",
+        "title": "%command.theme%",
+        "enablement": "activeCustomEditorId == markdownLive.editor",
+        "icon": "$(color-mode)"
+      },
+      {
+        "command": "markdownLive.readOnly",
+        "title": "%command.readOnly%",
+        "enablement": "activeCustomEditorId == markdownLive.editor",
+        "icon": "$(lock)"
+      },
+      {
+        "command": "markdownLive.rename",
+        "title": "%command.rename%",
+        "enablement": "activeCustomEditorId == markdownLive.editor"
+      },
+      {
+        "command": "markdownLive.nextProblem",
+        "title": "%command.nextProblem%",
+        "enablement": "activeCustomEditorId == markdownLive.editor"
+      },
+      {
+        "command": "markdownLive.setDefault",
+        "title": "%command.setDefault%"
       }
     ],
     "menus": {
@@ -112,12 +171,77 @@
           "command": "markdownLive.open",
           "when": "activeCustomEditorId != markdownLive.editor && (resourceLangId == markdown || resourceExtname == .md || resourceExtname == .markdown)",
           "group": "navigation@-100"
+        },
+        {
+          "command": "markdownLive.outline",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "navigation@1"
+        },
+        {
+          "command": "markdownLive.insert",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "navigation@2"
+        },
+        {
+          "command": "markdownLive.source",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "navigation@3"
+        },
+        {
+          "command": "markdownLive.toolbar",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "navigation@4"
+        },
+        {
+          "command": "markdownLive.focus",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "navigation@5"
+        },
+        {
+          "command": "markdownLive.find",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "1_markdownLive@1"
+        },
+        {
+          "command": "markdownLive.sourceBlock",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "1_markdownLive@2"
+        },
+        {
+          "command": "markdownLive.rename",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "1_markdownLive@3"
+        },
+        {
+          "command": "markdownLive.nextProblem",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "1_markdownLive@4"
+        },
+        {
+          "command": "markdownLive.theme",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "2_markdownLive@1"
+        },
+        {
+          "command": "markdownLive.readOnly",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "2_markdownLive@2"
+        },
+        {
+          "command": "markdownLive.copyMarkdown",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "3_markdownLive@1"
+        },
+        {
+          "command": "markdownLive.setDefault",
+          "when": "activeCustomEditorId == markdownLive.editor",
+          "group": "3_markdownLive@2"
         }
       ],
       "explorer/context": [
         {
           "command": "markdownLive.open",
-          "when": "resourceExtname == .md || resourceExtname == .markdown",
+          "when": "resourceLangId == markdown || resourceExtname == .md || resourceExtname == .markdown",
           "group": "navigation@10"
         }
       ]
@@ -188,6 +312,31 @@
           "type": "boolean",
           "default": false,
           "description": "%markdownLive.focusShortcut%"
+        },
+        "markdownLive.theme": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "light",
+            "dark"
+          ],
+          "enumDescriptions": [
+            "%markdownLive.theme.auto%",
+            "%markdownLive.theme.light%",
+            "%markdownLive.theme.dark%"
+          ],
+          "description": "%markdownLive.theme%"
+        },
+        "markdownLive.toolbar": {
+          "type": "boolean",
+          "default": false,
+          "description": "%markdownLive.toolbar%"
+        },
+        "markdownLive.checkLinks": {
+          "type": "boolean",
+          "default": true,
+          "description": "%markdownLive.checkLinks%"
         }
       }
     }
@@ -239,6 +388,7 @@
     "mdast-util-from-markdown": "^2.0.3",
     "mdast-util-to-markdown": "^2.1.2",
     "micromark-util-types": "^2.0.2",
+    "ovsx": "^1.5.0",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
     "vitest": "^4.1.12"

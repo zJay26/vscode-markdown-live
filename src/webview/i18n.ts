@@ -36,7 +36,9 @@ const labels: Record<string, string> = {
   '离开公式 / 源码': 'Leave equation / source', '空段落输入 /': 'Type / in an empty paragraph',
   '表格下一个单元格': 'Next / previous table cell', '继续写作': 'Back to writing',
   '字词与阅读时间统计不含代码块和源码块': 'Word count and reading time exclude code and source blocks',
-  '直接编辑 · Markdown': 'Visual editing · Markdown', '阅读进度': 'Reading progress',
+  '直接编辑': 'Editing', '只读': 'Read-only', '切换只读': 'Toggle read-only', '跳到下一个问题 (F8)': 'Go to next problem (F8)',
+  '移动当前行或段落': 'Move line or block', '向上 / 向下复制': 'Copy up / down', '删除当前行或段落': 'Delete line or block', '重命名标题或链接': 'Rename heading or link', '下一个问题': 'Next problem',
+  '阅读进度': 'Reading progress',
   '内容缩放 100%，点击恢复 100%': 'Content zoom 100%, click to reset',
   'Ctrl + 鼠标滚轮缩放内容（50%–200%）；点击恢复 100%': 'Ctrl + mouse wheel to zoom (50%–200%). Click to reset.',
   'Ctrl / ⌘ + 鼠标滚轮': 'Ctrl / ⌘ + mouse wheel',
@@ -82,7 +84,7 @@ export function t(message: string): string {
 function bindShell() {
   const refresh: Array<() => void> = [];
   const collect = (element: Element) => {
-    if (element.matches('#editor, #headings, #document-name, #section-label, #form-fields, #form-title, #notice, #conflict-reason')) return;
+    if (element.matches('#editor, #headings, #section-label, #mode-label, #theme-toggle, #problems, #form-fields, #form-title, #notice, #conflict-reason')) return;
     for (const name of ['title', 'aria-label', 'placeholder']) {
       const original = element.getAttribute(name);
       if (original) refresh.push(() => element.setAttribute(name, t(original)));

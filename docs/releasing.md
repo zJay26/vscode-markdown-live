@@ -63,6 +63,20 @@ sha256sum --check SHA256SUMS.txt
 
 等待 Marketplace 完成校验，在[公开页面](https://marketplace.visualstudio.com/items?itemName=zJay.markdown-live-zjay)核对版本、名称、图标和说明图片，再用隔离配置从商店安装并确认版本。CI 显示成功时仍需检查是否跳过了商店上传，商店的 `Verifying` 状态表示仍在校验。
 
+## 更新 Open VSX（Cursor、VSCodium 等）
+
+Cursor、Windsurf、VSCodium 等编辑器通常从 [Open VSX](https://open-vsx.org) 安装扩展。GitHub Release 成功后，Open VSX 任务用 Actions Secret `OVSX_PAT` 上传同一份 `tested-vsix`，与 Marketplace 任务互不影响。首次上传会自动创建与 `publisher` 同名的命名空间。
+
+首次使用前由发布者本人完成以下步骤。
+
+1. 用 GitHub 登录 [open-vsx.org](https://open-vsx.org)，在个人设置中关联 Eclipse 账号，打开并签署 Publisher Agreement。
+2. 在 [Access Tokens](https://open-vsx.org/user-settings/tokens) 生成令牌。
+3. 在仓库的 Actions Secrets 中新建 `OVSX_PAT`，填入令牌。不要写入源码、日志或聊天。
+
+未配置时任务跳过上传并在运行摘要中提示，之后可单独重新运行该任务。上传后在 [扩展页面](https://open-vsx.org/extension/zJay/markdown-live-zjay)核对版本。各编辑器同步 Open VSX 的时间不同。
+
+`engines.vscode` 决定哪些编辑器能安装。这些编辑器的 VS Code 基础版本往往较旧，提高最低版本前需先确认。
+
 ## 本地更新
 
 首次从旧本地扩展迁移时，安装 `zJay.markdown-live-zjay`，再卸载 `markdown-live-local.markdown-live`，避免相同命令出现两份。Windows 与 Remote WSL 各自有扩展安装位置，需要分别迁移。命令 ID 和 `markdownLive.*` 设置键保留，原有文档仍是普通 Markdown。

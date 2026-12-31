@@ -1,5 +1,9 @@
 export interface Edit { from: number; to: number; text: string }
-export interface Settings { fontSize: number; lineHeight: number; contentWidth: number; assetsDirectory: string; remoteImages?: 'https' | 'ask' | 'never'; language?: 'en' | 'zh'; historyAck?: boolean; focusShortcut?: boolean }
+export interface Settings { fontSize: number; lineHeight: number; contentWidth: number; assetsDirectory: string; remoteImages?: 'https' | 'ask' | 'never'; language?: 'en' | 'zh'; historyAck?: boolean; focusShortcut?: boolean; toolbar?: boolean; theme?: Theme; readOnly?: boolean }
+export type Theme = 'auto' | 'light' | 'dark';
+export interface ChangeRange { kind: 'added' | 'modified' | 'deleted'; from: number; to: number }
+/** Severity uses VS Code's numbers: 0 error, 1 warning, 2 information, 3 hint. */
+export interface Problem { from: number; to: number; severity: number; message: string; source?: string }
 export type ClientMessage =
   | { type: 'ready' }
   | { type: 'edit'; id: string; version: number; edits: Edit[] }
@@ -10,7 +14,12 @@ export type ClientMessage =
   | { type: 'resolveImages'; paths: string[]; approved?: boolean }
   | { type: 'openLink'; href: string }
   | { type: 'copy'; text: string }
-  | { type: 'recover'; id: string; text: string };
+  | { type: 'recover'; id: string; text: string }
+  | { type: 'setting'; name: 'theme'; value: Theme }
+  | { type: 'setting'; name: 'toolbar'; value: boolean }
+  | { type: 'openChanges' }
+  | { type: 'linkTargets'; id: string; query: string }
+  | { type: 'rename'; id: string; version: number; offset: number; name?: string };
 export type HostMessage =
   | { type: 'document'; text: string; version: number; settings: Settings; name: string; dirty: boolean; baseVersion?: number; changes?: Edit[][] }
   | { type: 'ack'; id: string; version: number; text?: string; dirty: boolean; changes?: Edit[][] }
@@ -22,6 +31,9 @@ export type HostMessage =
   | { type: 'image'; id: string; path?: string; error?: string }
   | { type: 'images'; urls: Record<string, string> }
   | { type: 'saved'; success: boolean; dirty: boolean }
+  | { type: 'annotations'; version: number; changes: ChangeRange[]; problems: Problem[] }
+  | { type: 'linkTargets'; id: string; items: { path: string; label: string }[] }
+  | { type: 'rename'; id: string; name?: string; error?: string }
   | { type: 'notice'; message: string }
   | { type: 'error'; message: string };
 

@@ -1,4 +1,5 @@
 import type { Node as PMNode, ResolvedPos } from '@milkdown/kit/prose/model';
+import { slugger } from '../shared/slug';
 
 export interface Heading { text: string; level: number; pos: number; slug: string }
 function measureText(text: string) {
@@ -48,17 +49,11 @@ export function trackTextMetrics(prev: PMNode, next: PMNode, $from: ResolvedPos,
 }
 
 function collectInfo(doc: PMNode) {
-  const headings: Heading[] = [], usedSlugs = new Set<string>();
-  const suffixes = new Map<string, number>();
+  const headings: Heading[] = [], slug = slugger();
   let tasks = 0, completed = 0, characters = 0, words = 0, readingUnits = 0;
   doc.descendants((node, pos) => {
     if (node.type.name === 'heading') {
-      const base = node.textContent.trim().toLowerCase().replace(/[^\p{L}\p{N}\p{M}_\s-]/gu, '').replace(/\s/g, '-');
-      let slug = base, suffix = suffixes.get(base) ?? 0;
-      while (usedSlugs.has(slug)) slug = `${base}-${++suffix}`;
-      suffixes.set(base, suffix);
-      usedSlugs.add(slug);
-      headings.push({ text: node.textContent, level: node.attrs.level, pos, slug });
+      headings.push({ text: node.textContent, level: node.attrs.level, pos, slug: slug(node.textContent) });
     }
     if (node.type.name === 'list_item' && node.attrs.checked !== null) { tasks++; if (node.attrs.checked) completed++; }
     if (node.isTextblock) {

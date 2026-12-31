@@ -1,11 +1,15 @@
 import * as vscode from 'vscode';
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import type { Edit, HostMessage, Settings } from './shared/protocol';
+import { constants } from 'node:fs';
+import { access } from 'node:fs/promises';
+import type { Edit, HostMessage, Settings, Theme } from './shared/protocol';
 import { VersionHistory } from './shared/version-history';
 import { imageBytes, isClientMessage, validId } from './shared/client-validation';
+import { Annotations } from './host/annotations';
+import { linkTargets } from './host/links';
 
-interface Session { document: vscode.TextDocument; panels: Set<vscode.WebviewPanel>; history: VersionHistory; queue: Promise<unknown>; origin?: vscode.WebviewPanel }
+interface Session { document: vscode.TextDocument; panels: Set<vscode.WebviewPanel>; history: VersionHistory; queue: Promise<unknown>; origin?: vscode.WebviewPanel; annotations?: Annotations; readOnly?: boolean }
 function lengthOf(document: vscode.TextDocument) {
   return document.offsetAt(new vscode.Position(document.lineCount, 0));
 }
@@ -39,10 +43,10 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
     }), vscode.workspace.onDidGrantWorkspaceTrust(() => {
       for (const s of this.sessions.values()) for (const panel of s.panels) this.sendDocument(panel, s.document);
     }), vscode.workspace.onDidChangeConfiguration(e => {
-      if (e.affectsConfiguration('markdownLive')) for (const session of this.sessions.values()) for (const p of session.panels) this.sendDocument(p, session.document);
+      if (e.affectsConfiguration('markdownLive')) for (const session of this.sessions.values()) { session.annotations?.refresh(); for (const p of session.panels) this.sendDocument(p, session.document); }
     }));
   }
-  dispose() { this.subscriptions.forEach(d => d.dispose()); }
+  dispose() { this.subscriptions.forEach(d => d.dispose()); for (const s of this.sessions.values()) s.annotations?.dispose(); }
   private settings(uri: vscode.Uri): Settings {
     const config = vscode.workspace.getConfiguration('markdownLive', uri);
     const remote = config.get<string>('remoteImages', 'https');
@@ -52,7 +56,9 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
       assetsDirectory: config.get('assetsDirectory', 'assets/${documentName}'),
       remoteImages: vscode.workspace.isTrusted && (remote === 'https' || remote === 'ask') ? remote : 'never',
       language: language === 'zh' || (language === 'auto' && /^zh/i.test(vscode.env.language)) ? 'zh' : 'en',
-      historyAck: true, focusShortcut: config.get('focusShortcut', false)
+      historyAck: true, focusShortcut: config.get('focusShortcut', false),
+      toolbar: config.get('toolbar', false), theme: config.get<Theme>('theme', 'auto'),
+      readOnly: this.sessions.get(uri.toString())?.readOnly || vscode.workspace.fs.isWritableFileSystem(uri.scheme) === false
     };
   }
   sessionFor(document: vscode.TextDocument): Session {
@@ -86,6 +92,10 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
     const key = document.uri.toString();
     const session = this.sessionFor(document);
     session.panels.add(panel);
+    session.annotations ??= new Annotations(document, (version, changes, problems) => {
+      for (const target of session.panels) this.post(target, { type: 'annotations', version, changes, problems });
+    }, () => vscode.workspace.getConfiguration('markdownLive', document.uri).get('checkLinks', true) ? this.settings(document.uri).language : undefined);
+    session.readOnly = await isReadOnly(document.uri);
     if (panel.active) this.active = { panel, document };
     panel.webview.options = { enableScripts: true, localResourceRoots: [
       vscode.Uri.joinPath(this.context.extensionUri, 'dist/webview'), allowedImageRoot(document.uri)
@@ -105,7 +115,10 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
     const viewSubscription = panel.onDidChangeViewState(() => { if (panel.active) this.active = { panel, document }; });
     panel.onDidDispose(() => {
       messageSubscription.dispose(); viewSubscription.dispose(); session.panels.delete(panel);
-      if (!session.panels.size && this.sessions.get(key) === session) this.sessions.delete(key);
+      if (!session.panels.size) {
+        session.annotations?.dispose(); session.annotations = undefined;
+        if (this.sessions.get(key) === session) this.sessions.delete(key);
+      }
       if (this.active?.panel === panel) this.active = undefined;
     });
   }
@@ -149,8 +162,42 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
       return this.post(panel, { type: 'error', message: error });
     }
     switch (message.type) {
-      case 'ready': this.sendDocument(panel, document); break;
+      case 'ready': this.sendDocument(panel, document); session.annotations?.refresh(); break;
       case 'source': await this.source(document, message.offset); break;
+      case 'setting': {
+        const config = vscode.workspace.getConfiguration('markdownLive', document.uri), at = config.inspect(message.name);
+        // Change the value where it is already defined, so the click has an effect.
+        const target = at?.workspaceFolderValue !== undefined ? vscode.ConfigurationTarget.WorkspaceFolder
+          : at?.workspaceValue !== undefined ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+        await config.update(message.name, message.value, target);
+        break;
+      }
+      case 'openChanges': {
+        try { await vscode.commands.executeCommand('git.openChange', document.uri); }
+        catch { this.post(panel, { type: 'notice', message: '无法打开 Git 改动对比。' }); }
+        break;
+      }
+      case 'linkTargets': {
+        let items: { path: string; label: string }[] = [];
+        try { items = await linkTargets(document, message.query); } catch { /* Suggestions are optional. */ }
+        this.post(panel, { type: 'linkTargets', id: message.id, items });
+        break;
+      }
+      case 'rename': {
+        const reply = (result: { name?: string; error?: string }) => this.post(panel, { type: 'rename', id: message.id, ...result });
+        if (message.version !== document.version) { reply({ error: '文档已变化，请重试。' }); break; }
+        const position = document.positionAt(message.offset);
+        try {
+          if (message.name === undefined) {
+            const target = await vscode.commands.executeCommand<{ placeholder: string } | undefined>('vscode.prepareRename', document.uri, position);
+            reply(target?.placeholder ? { name: target.placeholder } : { error: '此处没有可重命名的标题或链接。' });
+          } else {
+            const edit = await vscode.commands.executeCommand<vscode.WorkspaceEdit | undefined>('vscode.executeDocumentRenameProvider', document.uri, position, message.name);
+            reply(edit && await vscode.workspace.applyEdit(edit) ? { name: message.name } : { error: 'VS Code 未能完成重命名。' });
+          }
+        } catch { reply({ error: message.name === undefined ? '此处没有可重命名的标题或链接。' : 'VS Code 未能完成重命名。' }); }
+        break;
+      }
       case 'save': {
         try {
           const success = await this.saveDocument(document);
@@ -271,6 +318,32 @@ export class MarkdownLiveProvider implements vscode.CustomTextEditorProvider, vs
     return (clean.startsWith('/') ? document.with({ path: clean }) : vscode.Uri.joinPath(document, '..', clean)).with({ fragment });
   }
 }
+/** VS Code reports its own read-only state, but not missing write permission on disk. */
+async function isReadOnly(uri: vscode.Uri) {
+  try {
+    const { permissions } = await vscode.workspace.fs.stat(uri);
+    if (permissions && permissions & vscode.FilePermission.Readonly) return true;
+  } catch { return false; /* Untitled documents have no file yet. */ }
+  if (uri.scheme !== 'file') return false;
+  try { await access(uri.fsPath, constants.W_OK); return false; }
+  catch (error) { return ['EACCES', 'EPERM', 'EROFS'].includes((error as NodeJS.ErrnoException).code ?? ''); }
+}
+/** Open Markdown in this editor by default, except on either side of a diff. */
+async function toggleDefault() {
+  const config = vscode.workspace.getConfiguration('workbench'), viewType = MarkdownLiveProvider.viewType;
+  const current = { ...config.inspect<Record<string, string>>('editorAssociations')?.globalValue };
+  const patterns = ['*.md', '*.markdown'], diffs = '{git,gitlens,git-graph}:/**/*.{md,markdown}';
+  const enabled = patterns.every(pattern => current[pattern] === viewType);
+  for (const pattern of patterns) {
+    if (enabled) delete current[pattern]; else current[pattern] = viewType;
+  }
+  if (enabled) { if (current[diffs] === 'default') delete current[diffs]; } else current[diffs] ??= 'default';
+  await config.update('editorAssociations', current, vscode.ConfigurationTarget.Global);
+  const zh = /^zh/i.test(vscode.env.language);
+  void vscode.window.showInformationMessage(enabled
+    ? zh ? '已恢复 Markdown 的默认打开方式。' : 'Markdown files open in the default editor again.'
+    : zh ? 'Markdown 文件将默认用 Markdown Live 打开。再次执行此命令可恢复。' : 'Markdown files now open in Markdown Live. Run this command again to undo.');
+}
 export function activate(context: vscode.ExtensionContext) {
   const provider = new MarkdownLiveProvider(context);
   context.subscriptions.push(provider, vscode.window.registerCustomEditorProvider(MarkdownLiveProvider.viewType, provider, { supportsMultipleEditorsPerDocument: true, webviewOptions: { retainContextWhenHidden: true } }),
@@ -278,7 +351,8 @@ export function activate(context: vscode.ExtensionContext) {
       uri ??= vscode.window.activeTextEditor?.document.uri;
       if (!uri) { const d = await vscode.workspace.openTextDocument({ language: 'markdown', content: '' }); await vscode.window.showTextDocument(d); if (!(await d.save())) return; uri = vscode.window.activeTextEditor?.document.uri; }
       if (uri) await vscode.commands.executeCommand('vscode.openWith', uri, MarkdownLiveProvider.viewType);
-    }), ...['source', 'outline', 'focus', 'find', 'sourceBlock', 'copyMarkdown', 'pasteMarkdown', 'pastePlain', 'pasteTable']
+    }), vscode.commands.registerCommand('markdownLive.setDefault', toggleDefault),
+    ...['source', 'outline', 'focus', 'find', 'sourceBlock', 'copyMarkdown', 'pasteMarkdown', 'pastePlain', 'pasteTable', 'insert', 'toolbar', 'theme', 'readOnly', 'rename', 'nextProblem']
       .map(action => vscode.commands.registerCommand(`markdownLive.${action}`, () => provider.runAction(action))));
   return provider;
 }

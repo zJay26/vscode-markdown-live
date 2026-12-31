@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { EditorState, TextSelection, type Transaction } from '@milkdown/kit/prose/state';
 import { inputRules } from '@milkdown/kit/prose/inputrules';
 import type { EditorView } from '@milkdown/kit/prose/view';
+import type { Node as PMNode } from '@milkdown/kit/prose/model';
 import { SourceDocument } from '../src/core/markdown';
 import { fromSource, schema, toAst } from '../src/core/schema';
 import { trackEdit, snapshotFor, snapshotEdits, pmToSource, sourceToPm, isPlainTextEdit } from '../src/core/snapshot';
@@ -138,7 +139,11 @@ describe('semantic preservation in input rules and replace', () => {
     expect(result).toContain('$x$');
     expect(result).toContain('![图](a.png)');
     expect(result).toContain('[*链接*](./guide.md)');
-    expect(model(result).doc.toString()).toBe(next.doc.toString());
+    expect(result).not.toContain('&#x');
+    // Emphasis cannot end in a space. It stays in the text, outside the marks.
+    const styled = (doc: PMNode) => { const runs: string[] = []; doc.descendants(n => { if (n.isInline && n.textContent.trim()) runs.push(n.textContent.trim() + n.marks.map(m => m.type.name)); }); return runs; };
+    expect(model(result).doc.textContent).toBe(next.doc.textContent);
+    expect(styled(model(result).doc)).toEqual(styled(next.doc));
   });
 
   it('leaves content unchanged or skips it if a replacement crosses mark boundaries', () => {
