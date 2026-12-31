@@ -17,7 +17,13 @@ export async function run() {
   // is captured here so failures are deterministic and inspectable.
   const panel={webview:{postMessage:(m:any)=>{messages.push(m);return Promise.resolve(true);}}};
   const session=provider.sessionFor(doc);
-  async function check(name:string,fn:()=>Promise<void>){try{await fn();report.push({name,passed:true});}catch(e:any){report.push({name,passed:false,error:e.stack??e.message});}}
+  // A command that opens a picker never returns. Name it instead of using up the CI job.
+  const limited=async<T>(what:string,work:PromiseLike<T>)=>{
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    try{return await Promise.race([work,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error(`No answer within 45 s: ${what}`)),45000);})]);}
+    finally{clearTimeout(timer);}
+  };
+  async function check(name:string,fn:()=>Promise<void>){console.log(`[host test] ${name}`);try{await limited(name,fn());report.push({name,passed:true});}catch(e:any){report.push({name,passed:false,error:e.stack??e.message});}}
   await check('local edit preserves CRLF and comments',async()=>{
     await provider.handleMessage(session,panel,{type:'edit',id:'first',version:doc.version,edits:[{from:original.indexOf('正文')+2,to:original.indexOf('正文')+2,text:'修改'}]});
     assert.equal(doc.getText(),original.replace('正文','正文修改'));assert.equal(messages.at(-1).type,'ack');assert.equal('text' in messages.at(-1),false);assert.equal(messages.at(-1).dirty,true);assert.equal(doc.isDirty,true);
@@ -149,9 +155,9 @@ export async function run() {
   await vscode.workspace.fs.writeFile(other, new TextEncoder().encode('# Other\n\n```\n# not a heading\n```\n\n## Part\n\n## Part\n'));
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: folder.fsPath, stdio: 'pipe' });
   git('init', '-q'); git('add', 'guide.md', 'docs'); git('commit', '-qm', 'base');
-  await vscode.commands.executeCommand('git.openRepository', folder.fsPath);
+  await limited('git.openRepository', vscode.commands.executeCommand('git.openRepository', folder.fsPath));
   const target = await vscode.workspace.openTextDocument(guide);
-  await vscode.commands.executeCommand('vscode.openWith', guide, 'markdownLive.editor');
+  await limited('vscode.openWith', vscode.commands.executeCommand('vscode.openWith', guide, 'markdownLive.editor'));
   await waitFor('document', () => latest('document'));
   const live = provider.sessionFor(target), livePanel = [...live.panels][0] as any;
   const apply = async (change: (edit: vscode.WorkspaceEdit) => void) => { const edit = new vscode.WorkspaceEdit(); change(edit); assert.ok(await vscode.workspace.applyEdit(edit)); };
@@ -167,7 +173,8 @@ export async function run() {
   });
   await check('staging moves the baseline', async () => {
     await target.save(); git('add', 'guide.md');
-    await vscode.commands.executeCommand('git.refresh');
+    // Name the repository: a checkout around the workspace would make Git ask which one.
+    await vscode.commands.executeCommand('git.refresh', folder);
     await waitFor('no changes', () => { const m = latest('annotations'); return m?.version === target.version && m.changes.length === 0; });
   });
   await check('dead links and problems from other extensions reach the editor', async () => {
